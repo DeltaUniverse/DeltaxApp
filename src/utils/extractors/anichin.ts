@@ -31,8 +31,9 @@ export const ANICHIN_GENRES: readonly AnichinGenre[] = [
 ] as const;
 
 export const ANICHIN_BASE_URL = 'https://anichin.moe';
+export const ANICHIN_API_BASE_URL = 'https://api.deltax.bond';
 export const ANICHIN_URL_REGEX =
-  /^https?:\/\/(?:www\.)?anichin\.(?:moe|site|vip|care|lat|live|tv)(?:\/.*)?$/i;
+  /^https?:\/\/(?:(?:www\.)?anichin\.(?:moe|site|vip|care|lat|live|tv)|api\.deltax\.bond\/v1\/anichin)(?:\/.*)?$/i;
 
 export interface AnichinAnimeItem {
   id: string;
@@ -103,6 +104,15 @@ export interface AnichinStreamServer {
   embedUrl: string;
 }
 
+export interface AnichinStreamItem {
+  server: string;
+  quality: string;
+  url: string;
+  proxyUrl?: string;
+  type?: string;
+  headers?: Record<string, string>;
+}
+
 export interface AnichinDownloadLink {
   name: string;
   url: string;
@@ -126,6 +136,7 @@ export interface AnichinEpisodeDetail {
   nextEpisodeUrl?: string | null;
   servers: AnichinStreamServer[];
   downloads: AnichinDownloadQuality[];
+  streams?: AnichinStreamItem[];
 }
 
 export interface AnichinScheduleAnime {
@@ -140,6 +151,7 @@ export interface AnichinScheduleDay {
 }
 
 export interface AnichinScraperOptions {
+  apiBaseUrl?: string;
   baseUrl?: string;
   timeoutMs?: number;
   userAgent?: string;
@@ -213,7 +225,9 @@ export function extractAnichinSlug(input: string): string {
   let str = input.trim();
   str = str.replace(/[?#].*$/, '');
   str = str.replace(/^https?:\/\/[^/]+/i, '');
-  str = str.replace(/^\/(anime\/)?/, '');
+  str = str.replace(/^\/v1\/anichin\/(?:detail|episode)\//i, '/');
+  str = str.replace(/^\/anime\//i, '/');
+  str = str.replace(/^\/+/, '');
   str = str.replace(/\/+$/, '');
   return str;
 }
@@ -704,10 +718,135 @@ export function computeQuerySimilarity(query: string, target: string): number {
   return matched / Math.max(qWords.length, tWords.length);
 }
 
+export interface DeltaxApiResponse<T> {
+  status: string;
+  statusCode?: number;
+  meta?: {
+    query?: string;
+    genre?: string;
+    page?: number;
+    hasNextPage?: boolean;
+    totalResults?: number;
+    provider?: string;
+  };
+  data: T;
+  message?: string;
+  powered_by?: string;
+  support_chat?: string;
+}
+
+export interface DeltaxApiAnimeItem {
+  title: string;
+  slug: string;
+  url: string;
+  thumbnail?: string;
+  type?: string;
+  status?: string;
+  latestEpisode?: string;
+  subType?: string;
+  episodeTitle?: string;
+}
+
+export interface DeltaxApiDetailData {
+  title: string;
+  slug: string;
+  url: string;
+  thumbnail?: string;
+  rating?: string;
+  synopsis?: string;
+  genres?: string[];
+  metadata?: Record<string, string>;
+  episodes?: Array<{
+    title: string;
+    episodeNumber?: string;
+    releaseDate?: string;
+    slug?: string;
+    url: string;
+  }>;
+}
+
+export interface DeltaxApiEpisodeData {
+  title: string;
+  slug: string;
+  url: string;
+  defaultPlayer?: string;
+  poster?: string;
+  thumbnail?: string;
+  servers?: Array<{
+    server?: string;
+    name?: string;
+    url?: string;
+    embedUrl?: string;
+  }>;
+  streams?: Array<{
+    server?: string;
+    quality?: string;
+    url?: string;
+    proxyUrl?: string;
+    type?: string;
+    headers?: Record<string, string>;
+  }>;
+  downloads?: Array<{
+    resolution?: string;
+    quality?: string;
+    links?: Array<{
+      server?: string;
+      name?: string;
+      url: string;
+    }>;
+  }>;
+  navigation?: {
+    prev?: {
+      slug?: string;
+      url?: string;
+    };
+    next?: {
+      slug?: string;
+      url?: string;
+    };
+    allEpisodes?: {
+      slug?: string;
+      url?: string;
+    };
+  };
+}
+
+export interface DeltaxApiScheduleDay {
+  day: string;
+  animeList?: Array<{
+    title: string;
+    id?: string;
+    slug?: string;
+    url: string;
+  }>;
+  anime?: Array<{
+    title: string;
+    id?: string;
+    slug?: string;
+    url: string;
+  }>;
+}
+
+function getMetaValue(
+  meta: Record<string, string> | undefined,
+  ...keys: string[]
+): string | undefined {
+  if (!meta) return undefined;
+  for (const key of keys) {
+    if (meta[key]) return meta[key];
+    const lowerKey = key.toLowerCase();
+    for (const [mk, mv] of Object.entries(meta)) {
+      if (mk.toLowerCase() === lowerKey && mv) return mv;
+    }
+  }
+  return undefined;
+}
+
 /**
- * High-performance, resilient scraper for https://anichin.moe/
+ * High-performance, resilient API client for api.deltax.bond (Anichin provider).
  */
 export class AnichinScraper {
+  readonly apiBaseUrl: string;
   readonly baseUrl: string;
   readonly timeoutMs: number;
   readonly userAgent: string;
@@ -715,7 +854,15 @@ export class AnichinScraper {
   private readonly _cache = new Map<string, AnichinCacheEntry<unknown>>();
 
   constructor(options: AnichinScraperOptions = {}) {
-    this.baseUrl = (options.baseUrl || ANICHIN_BASE_URL).replace(/\/+$/, '');
+    const rawApi =
+      options.apiBaseUrl ||
+      (options.baseUrl?.includes('api.deltax.bond') ? options.baseUrl : ANICHIN_API_BASE_URL);
+    this.apiBaseUrl = rawApi.replace(/\/+$/, '');
+    this.baseUrl = (
+      options.baseUrl && !options.baseUrl.includes('api.deltax.bond')
+        ? options.baseUrl
+        : ANICHIN_BASE_URL
+    ).replace(/\/+$/, '');
     this.timeoutMs = options.timeoutMs ?? 10000;
     this.userAgent =
       options.userAgent ||
@@ -758,17 +905,15 @@ export class AnichinScraper {
     this._cache.clear();
   }
 
-  private async fetchHtml(url: string): Promise<string> {
+  private async fetchApi<T>(path: string): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
-      const requestHeaders = {
+      const url = `${this.apiBaseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+      const requestHeaders: Record<string, string> = {
         'User-Agent': this.userAgent,
-        Referer: `${this.baseUrl}/`,
-        Accept:
-          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+        Accept: 'application/json, text/plain, */*',
       };
 
       const res = this._fetch
@@ -782,10 +927,11 @@ export class AnichinScraper {
           });
 
       if (!res.ok) {
-        throw new Error(`Anichin HTTP error ${res.status} for ${url}`);
+        throw new Error(`Anichin API error ${res.status} for ${url}`);
       }
 
-      return await res.text();
+      const text = await res.text();
+      return JSON.parse(text) as T;
     } finally {
       clearTimeout(timer);
     }
@@ -804,80 +950,131 @@ export class AnichinScraper {
     const cached = this.getCache<AnichinSearchResult>(cacheKey);
     if (cached) return cached;
 
-    const targetUrl =
-      page > 1
-        ? `${this.baseUrl}/page/${page}/?s=${encodeURIComponent(cleanQuery)}`
-        : `${this.baseUrl}/?s=${encodeURIComponent(cleanQuery)}`;
-
-    const html = await this.fetchHtml(targetUrl);
-    const exactResult = parseSearchResultHtml(html, cleanQuery, page, this.baseUrl);
-
-    // If exact query returns results, or if it's page > 1, cache and return
-    if (exactResult.results.length > 0 || page > 1) {
-      return this.setCache(cacheKey, exactResult, 15 * 60 * 1000);
-    }
-
-    // Smart fallback for multi-word queries with potential typos (e.g. "Renegade imortal")
-    const words = cleanQuery
-      .split(/\s+/)
-      .map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
-      .filter((w) => w.length >= 3);
-
-    if (words.length > 1) {
-      const candidateMap = new Map<string, AnichinAnimeItem & { score: number }>();
-
-      const wordResults = await Promise.allSettled(
-        words.map(async (w) => {
-          const wUrl = `${this.baseUrl}/?s=${encodeURIComponent(w)}`;
-          const wHtml = await this.fetchHtml(wUrl);
-          return parseSearchResultHtml(wHtml, w, 1, this.baseUrl);
-        })
+    try {
+      const apiRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiAnimeItem[]>>(
+        `/v1/anichin/search?q=${encodeURIComponent(cleanQuery)}&page=${page}`
       );
 
-      for (const res of wordResults) {
-        if (res.status === 'fulfilled' && res.value.results.length > 0) {
-          for (const item of res.value.results) {
-            if (!candidateMap.has(item.id)) {
-              candidateMap.set(item.id, {
-                ...item,
-                score: computeQuerySimilarity(cleanQuery, item.title),
-              });
+      const items: AnichinAnimeItem[] = (apiRes.data || []).map((item) => ({
+        id: item.slug || extractAnichinSlug(item.url),
+        title: item.title,
+        url: item.url,
+        poster: item.thumbnail || '',
+        status: item.status,
+        type: item.type,
+        episode: item.latestEpisode,
+        sub: item.subType,
+      }));
+
+      const exactResult: AnichinSearchResult = {
+        query: apiRes.meta?.query || cleanQuery,
+        page: Number(apiRes.meta?.page || page),
+        hasNextPage: Boolean(apiRes.meta?.hasNextPage),
+        results: items,
+      };
+
+      // If exact query returns results, or if it's page > 1, cache and return
+      if (exactResult.results.length > 0 || page > 1) {
+        return this.setCache(cacheKey, exactResult, 15 * 60 * 1000);
+      }
+
+      // Smart fallback for multi-word queries with potential typos (e.g. "Renegade imortal")
+      const words = cleanQuery
+        .split(/\s+/)
+        .map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
+        .filter((w) => w.length >= 3);
+
+      if (words.length > 1) {
+        const candidateMap = new Map<string, AnichinAnimeItem & { score: number }>();
+
+        const wordResults = await Promise.allSettled(
+          words.map(async (w) => {
+            const wRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiAnimeItem[]>>(
+              `/v1/anichin/search?q=${encodeURIComponent(w)}&page=1`
+            );
+            return (wRes.data || []).map((item) => ({
+              id: item.slug || extractAnichinSlug(item.url),
+              title: item.title,
+              url: item.url,
+              poster: item.thumbnail || '',
+              status: item.status,
+              type: item.type,
+              episode: item.latestEpisode,
+              sub: item.subType,
+            }));
+          })
+        );
+
+        for (const res of wordResults) {
+          if (res.status === 'fulfilled' && res.value.length > 0) {
+            for (const item of res.value) {
+              if (!candidateMap.has(item.id)) {
+                candidateMap.set(item.id, {
+                  ...item,
+                  score: computeQuerySimilarity(cleanQuery, item.title),
+                });
+              }
             }
           }
         }
+
+        if (candidateMap.size > 0) {
+          const sorted = Array.from(candidateMap.values())
+            .sort((a, b) => b.score - a.score)
+            .map(({ score: _score, ...item }) => item);
+
+          const fallbackResult: AnichinSearchResult = {
+            query: cleanQuery,
+            page: 1,
+            hasNextPage: false,
+            results: sorted,
+          };
+
+          return this.setCache(cacheKey, fallbackResult, 15 * 60 * 1000);
+        }
       }
 
-      if (candidateMap.size > 0) {
-        const sorted = Array.from(candidateMap.values())
-          .sort((a, b) => b.score - a.score)
-          .map(({ score: _score, ...item }) => item);
-
-        const fallbackResult: AnichinSearchResult = {
-          query: cleanQuery,
-          page: 1,
-          hasNextPage: false,
-          results: sorted,
-        };
-
-        return this.setCache(cacheKey, fallbackResult, 15 * 60 * 1000);
-      }
+      return this.setCache(cacheKey, exactResult, 15 * 60 * 1000);
+    } catch {
+      return { query: cleanQuery, page, hasNextPage: false, results: [] };
     }
-
-    return this.setCache(cacheKey, exactResult, 15 * 60 * 1000);
   }
 
   /**
-   * Fetch latest updated episodes from the homepage.
+   * Fetch latest updated episodes.
    */
   async getLatest(page = 1): Promise<AnichinLatestResult> {
     const cacheKey = `latest:${page}`;
     const cached = this.getCache<AnichinLatestResult>(cacheKey);
     if (cached) return cached;
 
-    const targetUrl = page > 1 ? `${this.baseUrl}/page/${page}/` : `${this.baseUrl}/`;
-    const html = await this.fetchHtml(targetUrl);
-    const result = parseLatestResultHtml(html, page, this.baseUrl);
-    return this.setCache(cacheKey, result, 5 * 60 * 1000);
+    try {
+      const apiRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiAnimeItem[]>>(
+        `/v1/anichin/latest?page=${page}`
+      );
+
+      const items: AnichinLatestItem[] = (apiRes.data || []).map((item) => ({
+        id: item.slug || extractAnichinSlug(item.url),
+        title: item.title,
+        seriesTitle: item.title,
+        url: item.url,
+        poster: item.thumbnail || '',
+        status: item.status,
+        type: item.type,
+        episode: item.latestEpisode,
+        sub: item.subType,
+      }));
+
+      const result: AnichinLatestResult = {
+        page: Number(apiRes.meta?.page || page),
+        hasNextPage: Boolean(apiRes.meta?.hasNextPage),
+        results: items,
+      };
+
+      return this.setCache(cacheKey, result, 5 * 60 * 1000);
+    } catch {
+      return { page, hasNextPage: false, results: [] };
+    }
   }
 
   /**
@@ -885,26 +1082,52 @@ export class AnichinScraper {
    */
   async getDetail(urlOrSlug: string): Promise<AnichinAnimeDetail | null> {
     if (!urlOrSlug) return null;
-    let targetUrl: string;
+    const cleanSlug = extractAnichinSlug(urlOrSlug);
+    if (!cleanSlug) return null;
 
-    if (urlOrSlug.startsWith('http://') || urlOrSlug.startsWith('https://')) {
-      targetUrl = urlOrSlug;
-    } else {
-      const cleanSlug = extractAnichinSlug(urlOrSlug);
-      targetUrl = `${this.baseUrl}/${cleanSlug}/`;
-    }
-
-    const cleanSlug = extractAnichinSlug(targetUrl);
     const cacheKey = `detail:${cleanSlug}`;
     const cached = this.getCache<AnichinAnimeDetail>(cacheKey);
     if (cached) return cached;
 
     try {
-      const html = await this.fetchHtml(targetUrl);
-      const detail = parseDetailHtml(html, targetUrl, this.baseUrl);
-      if (detail) {
-        this.setCache(cacheKey, detail, 2 * 60 * 60 * 1000);
+      const apiRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiDetailData>>(
+        `/v1/anichin/detail/${encodeURIComponent(cleanSlug)}`
+      );
+
+      if (apiRes.status !== 'success' || !apiRes.data) {
+        return null;
       }
+
+      const d = apiRes.data;
+      const meta = d.metadata || {};
+
+      const detail: AnichinAnimeDetail = {
+        id: d.slug || cleanSlug,
+        title: d.title || cleanSlug,
+        altTitle: getMetaValue(meta, 'Judul Alternatif', 'Alternative', 'Alternative Titles'),
+        url: d.url || `${this.baseUrl}/anime/${cleanSlug}/`,
+        poster: d.thumbnail || '',
+        rating: d.rating,
+        synopsis: d.synopsis,
+        status: getMetaValue(meta, 'Status'),
+        network: getMetaValue(meta, 'Network'),
+        studio: getMetaValue(meta, 'Studio'),
+        released: getMetaValue(meta, 'Tanggal rilis', 'Released'),
+        duration: getMetaValue(meta, 'Durasi', 'Duration'),
+        season: getMetaValue(meta, 'Season'),
+        country: getMetaValue(meta, 'Negara', 'Country'),
+        type: getMetaValue(meta, 'Tipe', 'Type'),
+        totalEpisodes: getMetaValue(meta, 'Episode', 'Total Episode'),
+        genres: Array.isArray(d.genres) ? d.genres : [],
+        episodes: (d.episodes || []).map((ep) => ({
+          number: String(ep.episodeNumber ?? ''),
+          title: ep.title,
+          url: ep.url,
+          date: ep.releaseDate,
+        })),
+      };
+
+      this.setCache(cacheKey, detail, 2 * 60 * 60 * 1000);
       return detail;
     } catch {
       return null;
@@ -916,26 +1139,85 @@ export class AnichinScraper {
    */
   async getEpisode(urlOrSlug: string): Promise<AnichinEpisodeDetail | null> {
     if (!urlOrSlug) return null;
-    let targetUrl: string;
+    const cleanSlug = extractAnichinSlug(urlOrSlug);
+    if (!cleanSlug) return null;
 
-    if (urlOrSlug.startsWith('http://') || urlOrSlug.startsWith('https://')) {
-      targetUrl = urlOrSlug;
-    } else {
-      const cleanSlug = extractAnichinSlug(urlOrSlug);
-      targetUrl = `${this.baseUrl}/${cleanSlug}/`;
-    }
-
-    const cleanSlug = extractAnichinSlug(targetUrl);
     const cacheKey = `ep:${cleanSlug}`;
     const cached = this.getCache<AnichinEpisodeDetail>(cacheKey);
     if (cached) return cached;
 
     try {
-      const html = await this.fetchHtml(targetUrl);
-      const ep = parseEpisodeHtml(html, targetUrl, this.baseUrl);
-      if (ep) {
-        this.setCache(cacheKey, ep, 2 * 60 * 60 * 1000);
+      const apiRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiEpisodeData>>(
+        `/v1/anichin/episode/${encodeURIComponent(cleanSlug)}?extract=true`
+      );
+
+      if (apiRes.status !== 'success' || !apiRes.data) {
+        return null;
       }
+
+      const d = apiRes.data;
+      const servers: AnichinStreamServer[] = (d.servers || []).map((s) => ({
+        name: s.server || s.name || 'Server',
+        embedUrl: s.url || s.embedUrl || '',
+      }));
+
+      const downloads: AnichinDownloadQuality[] = (d.downloads || []).map((dl) => ({
+        quality: dl.resolution || dl.quality || 'Unknown',
+        links: (dl.links || []).map((l) => ({
+          name: l.server || l.name || 'Download',
+          url: l.url || '',
+        })),
+      }));
+
+      const streams: AnichinStreamItem[] = (d.streams || []).map((st) => ({
+        server: st.server || 'Server',
+        quality: st.quality || 'Auto',
+        url: st.url || '',
+        proxyUrl: st.proxyUrl
+          ? st.proxyUrl.startsWith('http')
+            ? st.proxyUrl
+            : `${this.apiBaseUrl}${st.proxyUrl.startsWith('/') ? st.proxyUrl : `/${st.proxyUrl}`}`
+          : undefined,
+        type: st.type,
+        headers: st.headers,
+      }));
+
+      // If no servers, no downloads, and no defaultPlayer, it is not a valid episode
+      if (
+        servers.length === 0 &&
+        downloads.length === 0 &&
+        streams.length === 0 &&
+        !d.defaultPlayer
+      ) {
+        return null;
+      }
+
+      const allEps = d.navigation?.allEpisodes;
+      const seriesTitle = allEps?.slug
+        ? allEps.slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+        : undefined;
+
+      const series = allEps?.url
+        ? {
+            title: seriesTitle || 'Series Details',
+            url: allEps.url,
+          }
+        : undefined;
+
+      const ep: AnichinEpisodeDetail = {
+        id: d.slug || cleanSlug,
+        title: d.title || cleanSlug,
+        url: d.url || `${this.baseUrl}/${cleanSlug}/`,
+        poster: d.poster || d.thumbnail || undefined,
+        series,
+        prevEpisodeUrl: d.navigation?.prev?.url || null,
+        nextEpisodeUrl: d.navigation?.next?.url || null,
+        servers,
+        downloads,
+        streams,
+      };
+
+      this.setCache(cacheKey, ep, 2 * 60 * 60 * 1000);
       return ep;
     } catch {
       return null;
@@ -950,10 +1232,23 @@ export class AnichinScraper {
     const cached = this.getCache<AnichinScheduleDay[]>(cacheKey);
     if (cached) return cached;
 
-    const targetUrl = `${this.baseUrl}/schedule/`;
-    const html = await this.fetchHtml(targetUrl);
-    const schedule = parseScheduleHtml(html, this.baseUrl);
-    return this.setCache(cacheKey, schedule, 2 * 60 * 60 * 1000);
+    try {
+      const apiRes =
+        await this.fetchApi<DeltaxApiResponse<DeltaxApiScheduleDay[]>>('/v1/anichin/schedule');
+
+      const schedule: AnichinScheduleDay[] = (apiRes.data || []).map((d) => ({
+        day: d.day,
+        anime: (d.animeList || d.anime || []).map((a) => ({
+          id: a.slug || a.id || extractAnichinSlug(a.url),
+          title: a.title,
+          url: a.url,
+        })),
+      }));
+
+      return this.setCache(cacheKey, schedule, 2 * 60 * 60 * 1000);
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -968,13 +1263,107 @@ export class AnichinScraper {
     const cached = this.getCache<AnichinSearchResult>(cacheKey);
     if (cached) return cached;
 
-    const targetUrl =
-      page > 1
-        ? `${this.baseUrl}/genres/${cleanSlug}/page/${page}/`
-        : `${this.baseUrl}/genres/${cleanSlug}/`;
-    const html = await this.fetchHtml(targetUrl);
-    const result = parseSearchResultHtml(html, cleanSlug, page, this.baseUrl);
-    return this.setCache(cacheKey, result, 30 * 60 * 1000);
+    try {
+      const apiRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiAnimeItem[]>>(
+        `/v1/anichin/genre/${encodeURIComponent(cleanSlug)}?page=${page}`
+      );
+
+      const items: AnichinAnimeItem[] = (apiRes.data || []).map((item) => ({
+        id: item.slug || extractAnichinSlug(item.url),
+        title: item.title,
+        url: item.url,
+        poster: item.thumbnail || '',
+        status: item.status,
+        type: item.type,
+        episode: item.latestEpisode,
+        sub: item.subType,
+      }));
+
+      const result: AnichinSearchResult = {
+        query: apiRes.meta?.genre || cleanSlug,
+        page: Number(apiRes.meta?.page || page),
+        hasNextPage: Boolean(apiRes.meta?.hasNextPage),
+        results: items,
+      };
+
+      return this.setCache(cacheKey, result, 30 * 60 * 1000);
+    } catch {
+      return { query: cleanSlug, page, hasNextPage: false, results: [] };
+    }
+  }
+
+  /**
+   * Fetch popular Donghua series.
+   */
+  async getPopular(page = 1): Promise<AnichinSearchResult> {
+    const cacheKey = `popular:${page}`;
+    const cached = this.getCache<AnichinSearchResult>(cacheKey);
+    if (cached) return cached;
+
+    try {
+      const apiRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiAnimeItem[]>>(
+        `/v1/anichin/popular?page=${page}`
+      );
+
+      const items: AnichinAnimeItem[] = (apiRes.data || []).map((item) => ({
+        id: item.slug || extractAnichinSlug(item.url),
+        title: item.title,
+        url: item.url,
+        poster: item.thumbnail || '',
+        status: item.status,
+        type: item.type,
+        episode: item.latestEpisode,
+        sub: item.subType,
+      }));
+
+      const result: AnichinSearchResult = {
+        query: 'popular',
+        page: Number(apiRes.meta?.page || page),
+        hasNextPage: Boolean(apiRes.meta?.hasNextPage),
+        results: items,
+      };
+
+      return this.setCache(cacheKey, result, 30 * 60 * 1000);
+    } catch {
+      return { query: 'popular', page, hasNextPage: false, results: [] };
+    }
+  }
+
+  /**
+   * Fetch trending Donghua series.
+   */
+  async getTrending(page = 1): Promise<AnichinSearchResult> {
+    const cacheKey = `trending:${page}`;
+    const cached = this.getCache<AnichinSearchResult>(cacheKey);
+    if (cached) return cached;
+
+    try {
+      const apiRes = await this.fetchApi<DeltaxApiResponse<DeltaxApiAnimeItem[]>>(
+        `/v1/anichin/trending?page=${page}`
+      );
+
+      const items: AnichinAnimeItem[] = (apiRes.data || []).map((item) => ({
+        id: item.slug || extractAnichinSlug(item.url),
+        title: item.title,
+        url: item.url,
+        poster: item.thumbnail || '',
+        status: item.status,
+        type: item.type,
+        episode: item.latestEpisode,
+        sub: item.subType,
+      }));
+
+      const result: AnichinSearchResult = {
+        query: 'trending',
+        page: Number(apiRes.meta?.page || page),
+        hasNextPage: Boolean(apiRes.meta?.hasNextPage),
+        results: items,
+      };
+
+      return this.setCache(cacheKey, result, 30 * 60 * 1000);
+    } catch {
+      return { query: 'trending', page, hasNextPage: false, results: [] };
+    }
   }
 }
 

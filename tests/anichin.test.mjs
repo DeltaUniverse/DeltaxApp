@@ -662,20 +662,36 @@ describe('Deltax App - Anichin Scraper & Extractor Utilities', () => {
       let interceptedUrl = '';
       let interceptedHeaders = {};
 
-      const mockResponseHtml = `
-        <article class="bs"><div class="bsx"><a href="/test/" title="Test Donghua"><div class="tt">Test<h2 itemprop="headline">Test Donghua</h2></div></a></div></article>
-      `;
+      const mockResponseJson = JSON.stringify({
+        status: 'success',
+        statusCode: 200,
+        meta: { query: 'test query', page: 2, hasNextPage: false, totalResults: 1 },
+        data: [
+          {
+            title: 'Test Donghua',
+            slug: 'test',
+            url: 'https://anichin.moe/test/',
+            thumbnail: 'https://anichin.moe/thumb.webp',
+          },
+        ],
+      });
 
       const scraper = new AnichinScraper({
         fetchFn: async (url, init) => {
           interceptedUrl = String(url);
           interceptedHeaders = init?.headers || {};
-          return new Response(mockResponseHtml, { status: 200 });
+          return new Response(mockResponseJson, {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
         },
       });
 
       const res = await scraper.search('test query', 2);
-      assert.equal(interceptedUrl, 'https://anichin.moe/page/2/?s=test%20query');
+      assert.equal(
+        interceptedUrl,
+        'https://api.deltax.bond/v1/anichin/search?q=test%20query&page=2'
+      );
       assert.ok(interceptedHeaders['User-Agent']);
       assert.equal(res.results.length, 1);
       assert.equal(res.results[0].title, 'Test Donghua');
@@ -701,22 +717,32 @@ describe('Deltax App - Anichin Scraper & Extractor Utilities', () => {
           const u = String(url);
           // Exact query returns 0 results
           if (u.includes('Renegade%20imortal')) {
-            return new Response('<div class="listupd"></div>', { status: 200 });
+            return new Response(
+              JSON.stringify({ status: 'success', meta: { totalResults: 0 }, data: [] }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
           // Word "Renegade" returns results
-          if (u.includes('?s=Renegade')) {
-            const html = `
-              <article class="bs">
-                <div class="bsx">
-                  <a href="/renegade-immortal/" title="Renegade Immortal">
-                    <div class="tt">Renegade Immortal<h2 itemprop="headline">Renegade Immortal</h2></div>
-                  </a>
-                </div>
-              </article>
-            `;
-            return new Response(html, { status: 200 });
+          if (u.includes('?q=Renegade')) {
+            return new Response(
+              JSON.stringify({
+                status: 'success',
+                meta: { totalResults: 1 },
+                data: [
+                  {
+                    title: 'Renegade Immortal',
+                    slug: 'renegade-immortal',
+                    url: 'https://anichin.moe/renegade-immortal/',
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
           }
-          return new Response('', { status: 200 });
+          return new Response(
+            JSON.stringify({ status: 'success', meta: { totalResults: 0 }, data: [] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
         },
       });
 
@@ -724,6 +750,148 @@ describe('Deltax App - Anichin Scraper & Extractor Utilities', () => {
       assert.equal(res.results.length, 1);
       assert.equal(res.results[0].title, 'Renegade Immortal');
       assert.equal(res.results[0].id, 'renegade-immortal');
+    });
+
+    test('getDetail, getEpisode, getLatest, and getSchedule parse API responses accurately', async () => {
+      const scraper = new AnichinScraper({
+        fetchFn: async (url) => {
+          const u = String(url);
+          if (u.includes('/detail/renegade-immortal')) {
+            return new Response(
+              JSON.stringify({
+                status: 'success',
+                data: {
+                  title: 'Renegade Immortal',
+                  slug: 'renegade-immortal',
+                  url: 'https://anichin.moe/anime/renegade-immortal/',
+                  thumbnail: 'https://anichin.moe/cover.webp',
+                  rating: '8.83',
+                  synopsis: 'Wang Lin story',
+                  genres: ['Action', 'Fantasy'],
+                  metadata: {
+                    Status: 'Ongoing',
+                    Studio: 'Build Dream',
+                    Durasi: '20 min',
+                    Episode: '180',
+                  },
+                  episodes: [
+                    {
+                      title: 'Episode 163',
+                      episodeNumber: '163',
+                      url: 'https://anichin.moe/renegade-immortal-ep-163/',
+                    },
+                  ],
+                },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (u.includes('/episode/renegade-immortal-ep-163')) {
+            return new Response(
+              JSON.stringify({
+                status: 'success',
+                data: {
+                  title: 'Episode 163',
+                  slug: 'renegade-immortal-ep-163',
+                  url: 'https://anichin.moe/renegade-immortal-ep-163/',
+                  servers: [{ server: 'OK.ru', url: 'https://ok.ru/videoembed/123' }],
+                  streams: [
+                    {
+                      server: 'Okru',
+                      quality: '1080p',
+                      url: 'https://cdn.example/video.mp4',
+                      proxyUrl: '/v1/stream/proxy?url=https%3A%2F%2Fcdn.example%2Fvideo.mp4',
+                      type: 'video/mp4',
+                    },
+                  ],
+                  downloads: [
+                    {
+                      resolution: '720p',
+                      links: [{ server: 'Pixeldrain', url: 'https://pixeldrain.com/u/123' }],
+                    },
+                  ],
+                  navigation: {
+                    allEpisodes: {
+                      slug: 'renegade-immortal',
+                      url: 'https://anichin.moe/renegade-immortal/',
+                    },
+                    prev: {
+                      slug: 'renegade-immortal-ep-162',
+                      url: 'https://anichin.moe/renegade-immortal-ep-162/',
+                    },
+                  },
+                },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (u.includes('/latest')) {
+            return new Response(
+              JSON.stringify({
+                status: 'success',
+                meta: { page: 1, hasNextPage: true, totalResults: 1 },
+                data: [
+                  {
+                    title: 'Ancient God Sovereign',
+                    slug: 'ancient-god-sovereign-ep-29',
+                    url: 'https://anichin.moe/ep-29/',
+                    latestEpisode: 'Ep 29',
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          if (u.includes('/schedule')) {
+            return new Response(
+              JSON.stringify({
+                status: 'success',
+                data: [
+                  {
+                    day: 'Senin',
+                    animeList: [
+                      {
+                        title: 'Apotheosis',
+                        slug: 'apotheosis',
+                        url: 'https://anichin.moe/apotheosis/',
+                      },
+                    ],
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response('Not Found', { status: 404 });
+        },
+      });
+
+      const detail = await scraper.getDetail('renegade-immortal');
+      assert.ok(detail);
+      assert.equal(detail.title, 'Renegade Immortal');
+      assert.equal(detail.studio, 'Build Dream');
+      assert.equal(detail.duration, '20 min');
+      assert.equal(detail.episodes.length, 1);
+      assert.equal(detail.episodes[0].number, '163');
+
+      const ep = await scraper.getEpisode('renegade-immortal-ep-163');
+      assert.ok(ep);
+      assert.equal(ep.servers.length, 1);
+      assert.equal(ep.servers[0].name, 'OK.ru');
+      assert.equal(ep.streams.length, 1);
+      assert.equal(ep.streams[0].quality, '1080p');
+      assert.ok(ep.streams[0].proxyUrl.includes('api.deltax.bond/v1/stream/proxy'));
+      assert.equal(ep.downloads[0].quality, '720p');
+      assert.equal(ep.series?.title, 'Renegade Immortal');
+
+      const latest = await scraper.getLatest(1);
+      assert.equal(latest.results.length, 1);
+      assert.equal(latest.results[0].episode, 'Ep 29');
+
+      const schedule = await scraper.getSchedule();
+      assert.equal(schedule.length, 1);
+      assert.equal(schedule[0].day, 'Senin');
+      assert.equal(schedule[0].anime[0].title, 'Apotheosis');
     });
   });
 
@@ -883,10 +1051,20 @@ describe('Deltax App - Anichin Scraper & Extractor Utilities', () => {
     test('scraper.getByGenre fetches and parses category page', async () => {
       const scraper = new AnichinScraper({
         fetchFn: async (url) => {
-          assert.equal(url, 'https://anichin.moe/genres/cultivation/page/2/');
+          assert.equal(url, 'https://api.deltax.bond/v1/anichin/genre/cultivation?page=2');
           return new Response(
-            '<article class="bs"><div class="bsx"><a href="/cultivation-1/" title="Cultivation One"></a></div></article>',
-            { status: 200 }
+            JSON.stringify({
+              status: 'success',
+              meta: { genre: 'cultivation', page: 2, hasNextPage: false },
+              data: [
+                {
+                  title: 'Cultivation One',
+                  slug: 'cultivation-1',
+                  url: 'https://anichin.moe/cultivation-1/',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
           );
         },
       });
@@ -904,8 +1082,17 @@ describe('Deltax App - Anichin Scraper & Extractor Utilities', () => {
         fetchFn: async () => {
           fetchCount++;
           return new Response(
-            '<article class="bs"><div class="bsx"><a href="/cached-anime/" title="Cached Anime"></a></div></article>',
-            { status: 200 }
+            JSON.stringify({
+              status: 'success',
+              data: [
+                {
+                  title: 'Cached Anime',
+                  slug: 'cached-anime',
+                  url: 'https://anichin.moe/cached-anime/',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
           );
         },
       });

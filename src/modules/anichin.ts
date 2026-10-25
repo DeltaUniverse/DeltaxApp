@@ -442,7 +442,7 @@ export function renderCategoryResultsText(
 }
 
 export const ANICHIN_LATEST_PAGE_SIZE = 10;
-export const ANICHIN_LATEST_CHUNKS_PER_WEB = 5;
+export const ANICHIN_LATEST_CHUNKS_PER_WEB = 2;
 
 /**
  * Resolves paginated latest releases for Telegram view (10 items per page).
@@ -640,6 +640,16 @@ export function renderEpisodeText(
 
   if (ep.series) {
     text += `<b>Series:</b> <a href="${escapeHtml(ep.series.url)}">${escapeHtml(ep.series.title)}</a>\n\n`;
+  }
+
+  if (ep.streams && ep.streams.length > 0) {
+    text += `<b>Direct MP4 Streams:</b>\n`;
+    for (const s of ep.streams) {
+      const streamLink = s.proxyUrl || s.url;
+      const typeLabel = s.type === 'application/x-mpegURL' ? 'HLS' : 'MP4';
+      text += `• <a href="${escapeHtml(streamLink)}">${escapeHtml(s.server)} — ${escapeHtml(s.quality)} (${typeLabel})</a>\n`;
+    }
+    text += `\n`;
   }
 
   if (ep.servers.length > 0) {
