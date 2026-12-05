@@ -19,6 +19,8 @@ export interface Env {
   AI_GATEWAY_ID?: string;
   OWNER_ID?: string | number;
   ENVIRONMENT?: string;
+  DUMP_API_URL?: string;
+  DUMP_API_SECRET?: string;
   [key: string]: unknown;
 }
 

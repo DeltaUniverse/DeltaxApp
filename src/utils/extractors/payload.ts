@@ -96,6 +96,126 @@ function findSignatureBackwards(
   return -1;
 }
 
+const rangeBypassedHosts = new Set<string>();
+
+/**
+ * Direct HTTP/1.1 Range request over cloudflare:sockets TLS TCP socket,
+ * bypassing Cloudflare's outbound fetch() proxy which strips Range on >512 MB files.
+ */
+async function socketFetchRange(
+  url: string,
+  start: number,
+  end: number,
+  redirectsLeft = 3
+): Promise<Uint8Array> {
+  const { connect } = await import('cloudflare:sockets');
+  const parsed = new URL(url);
+  const isHttps = parsed.protocol === 'https:';
+  const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
+  const expectedLen = end - start + 1;
+
+  const socket = connect(
+    { hostname: parsed.hostname, port },
+    { secureTransport: isHttps ? 'on' : 'off', allowHalfOpen: false }
+  );
+
+  try {
+    const writer = socket.writable.getWriter();
+    const reqText =
+      `GET ${parsed.pathname}${parsed.search} HTTP/1.1\r\n` +
+      `Host: ${parsed.host}\r\n` +
+      `Range: bytes=${start}-${end}\r\n` +
+      `User-Agent: curl/8.5.0\r\n` +
+      `Accept-Encoding: identity\r\n` +
+      `Connection: close\r\n\r\n`;
+
+    await writer.write(new TextEncoder().encode(reqText));
+    writer.releaseLock();
+
+    const reader = (socket.readable as ReadableStream<Uint8Array>).getReader();
+    const headerChunks: Uint8Array[] = [];
+    let headerTotal = 0;
+    let headerEndIdx = -1;
+    let combinedHeader: Uint8Array | null = null;
+
+    while (headerEndIdx === -1) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.length === 0) continue;
+
+      headerChunks.push(value);
+      headerTotal += value.length;
+      if (headerTotal > 64 * 1024) {
+        throw new Error('HTTP response headers exceeded 64 KB');
+      }
+
+      const buf = new Uint8Array(headerTotal);
+      let off = 0;
+      for (const c of headerChunks) {
+        buf.set(c, off);
+        off += c.length;
+      }
+
+      for (let i = 0; i <= buf.length - 4; i++) {
+        if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) {
+          headerEndIdx = i;
+          combinedHeader = buf;
+          break;
+        }
+      }
+    }
+
+    if (headerEndIdx === -1 || !combinedHeader) {
+      throw new Error('Malformed HTTP response from upstream socket');
+    }
+
+    const headerStr = new TextDecoder().decode(combinedHeader.subarray(0, headerEndIdx));
+    const lines = headerStr.split('\r\n');
+    const statusMatch = lines[0]?.match(/^HTTP\/\d\.\d\s+(\d+)/);
+    const status = statusMatch ? Number(statusMatch[1]) : 0;
+
+    let locationHeader = '';
+    let contentLength = 0;
+    for (let i = 1; i < lines.length; i++) {
+      const colon = lines[i].indexOf(':');
+      if (colon === -1) continue;
+      const k = lines[i].slice(0, colon).trim().toLowerCase();
+      const v = lines[i].slice(colon + 1).trim();
+      if (k === 'location') locationHeader = v;
+      else if (k === 'content-length') contentLength = Number(v) || 0;
+    }
+
+    if ((status === 301 || status === 302 || status === 307 || status === 308) && locationHeader) {
+      if (redirectsLeft <= 0) throw new Error('Too many HTTP redirects');
+      const nextUrl = new URL(locationHeader, url).href;
+      await socket.close().catch(() => {});
+      return socketFetchRange(nextUrl, start, end, redirectsLeft - 1);
+    }
+
+    if (status !== 206 && !(status === 200 && contentLength === expectedLen)) {
+      throw new Error(`Socket Range request failed (HTTP ${status}) for bytes=${start}-${end}`);
+    }
+
+    const out = new Uint8Array(expectedLen);
+    const initialBody = combinedHeader.subarray(headerEndIdx + 4);
+    let bodyOffset = Math.min(initialBody.length, expectedLen);
+    out.set(initialBody.subarray(0, bodyOffset), 0);
+
+    while (bodyOffset < expectedLen) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.length === 0) continue;
+      const take = Math.min(value.length, expectedLen - bodyOffset);
+      out.set(value.subarray(0, take), bodyOffset);
+      bodyOffset += take;
+    }
+
+    return bodyOffset === expectedLen ? out : out.subarray(0, bodyOffset);
+  } finally {
+    await socket.close().catch(() => {});
+  }
+}
+
 /**
  * Fetches an inclusive byte range [start, end] from a URL.
  */
@@ -106,11 +226,19 @@ export async function fetchRange(
   fetchImpl: FetchLike = fetch
 ): Promise<Uint8Array> {
   const expectedLen = end - start + 1;
+  const host = new URL(url).host;
+
+  if (fetchImpl === fetch && rangeBypassedHosts.has(host)) {
+    return socketFetchRange(url, start, end);
+  }
+
   const res = await fetchImpl(url, {
     headers: {
       Range: `bytes=${start}-${end}`,
+      'Accept-Encoding': 'identity',
       'User-Agent': 'curl/8.5.0',
     },
+    cf: { cacheTtl: 0 },
   });
   if (res.status !== 206 && res.status !== 200) {
     await res.body?.cancel().catch(() => {});
@@ -119,6 +247,10 @@ export async function fetchRange(
   const contentLength = Number(res.headers.get('content-length') || '0');
   if (res.status === 200 && (contentLength === 0 || contentLength > 16 * 1024 * 1024)) {
     await res.body?.cancel().catch(() => {});
+    if (fetchImpl === fetch) {
+      rangeBypassedHosts.add(host);
+      return socketFetchRange(url, start, end);
+    }
     throw new Error(
       `Upstream ignored Range header (HTTP 200, content-length=${contentLength}) for bytes=${start}-${end}`
     );
@@ -140,7 +272,11 @@ export async function probeRemoteZip(
 ): Promise<{ totalSize: number }> {
   const headRes = await fetchImpl(url, {
     method: 'HEAD',
-    headers: { 'User-Agent': 'curl/8.5.0' },
+    headers: {
+      'Accept-Encoding': 'identity',
+      'User-Agent': 'curl/8.5.0',
+    },
+    cf: { cacheTtl: 0 },
   });
   await headRes.body?.cancel().catch(() => {});
   if (!headRes.ok) {
@@ -158,8 +294,10 @@ export async function probeRemoteZip(
   const probeRes = await fetchImpl(url, {
     headers: {
       Range: 'bytes=0-0',
+      'Accept-Encoding': 'identity',
       'User-Agent': 'curl/8.5.0',
     },
+    cf: { cacheTtl: 0 },
   });
   await probeRes.body?.cancel().catch(() => {});
   if (probeRes.status !== 206) {

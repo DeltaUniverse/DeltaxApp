@@ -16,6 +16,7 @@
   },
   "vars": {
     "OWNER_ID": "7492470603",
+    "DUMP_API_URL": "https://deltax-dump.vercel.app/api/dump",
   },
   "placement": {
     "mode": "smart",

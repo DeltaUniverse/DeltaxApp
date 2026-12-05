@@ -92,19 +92,6 @@ export function buildDumpKeyboard(
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const safeParts = partitions.filter((p) => p.size <= MAX_PARTITION_RAW_BYTES);
-  const safeNames = new Set(safeParts.map((p) => p.name));
-
-  // Quick preset row when common partitions are present
-  const hasLk = safeNames.has('lk');
-  const hasBoot = safeNames.has('boot');
-  const hasVendorBoot = safeNames.has('vendor_boot');
-  if (hasLk && hasBoot) {
-    keyboard.text('📦 lk + boot', `dump:preset:${sid}:lb`);
-    if (hasVendorBoot) {
-      keyboard.text('📦 lk + boot + vendor_boot', `dump:preset:${sid}:lbv`);
-    }
-    keyboard.row();
-  }
 
   const totalItems = safeParts.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / DUMP_PAGE_SIZE));
@@ -241,16 +228,46 @@ export class DumpModule extends BaseModule {
       return;
     }
 
+    await ctx.api.sendChatAction(chatId, 'upload_document').catch(() => {});
+
+    const dumpApiUrl = ctx.env?.DUMP_API_URL;
+    if (dumpApiUrl) {
+      const apiRes = await fetch(dumpApiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ctx.env?.DUMP_API_SECRET ? { 'x-dump-secret': ctx.env.DUMP_API_SECRET } : {}),
+        },
+        body: JSON.stringify({
+          url: manifest.url,
+          dataStart: manifest.dataStart,
+          blockSize: manifest.blockSize,
+          partition,
+          chatId,
+          replyToMessageId,
+        }),
+      });
+      const apiJson = (await apiRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!apiRes.ok || !apiJson.ok) {
+        throw new Error(apiJson.error || `Vercel dump API failed (HTTP ${apiRes.status})`);
+      }
+      return;
+    }
+
     const useGzip = partition.size > TELEGRAM_RAW_LIMIT_BYTES;
     const fileName = useGzip ? `${partition.name}.img.gz` : `${partition.name}.img`;
-
-    await ctx.api.sendChatAction(chatId, 'upload_document').catch(() => {});
     const bytes = await extractPartitionBytes(manifest, partition, useGzip);
+    const romName = manifest.url.split('/').pop()?.split('?')[0] || 'ota.zip';
+
+    const sizeLine = useGzip
+      ? `<code>${(partition.size / (1024 * 1024)).toFixed(2)} MB</code> → <code>${(bytes.length / (1024 * 1024)).toFixed(2)} MB</code> (gzip)`
+      : `<code>${(partition.size / (1024 * 1024)).toFixed(2)} MB</code>`;
 
     const caption =
-      `<b>${escapeHtml(fileName)}</b>\n` +
-      `Raw: <code>${(partition.size / (1024 * 1024)).toFixed(2)} MB</code>` +
-      (useGzip ? ` | Gzipped: <code>${(bytes.length / (1024 * 1024)).toFixed(2)} MB</code>` : '');
+      `<b>${escapeHtml(fileName)}</b>\n\n` +
+      `• <b>Partition:</b> <code>${escapeHtml(partition.name)}</code>\n` +
+      `• <b>Size:</b> ${sizeLine}\n` +
+      `• <b>ROM:</b> <code>${escapeHtml(romName)}</code>`;
 
     await ctx.api.sendDocument(chatId, new InputFile(bytes, fileName), {
       caption,
@@ -279,10 +296,10 @@ export class DumpModule extends BaseModule {
         }
 
         const chatId = getChatId(ctx);
-        const isGuest = isGuestMode(ctx);
-        const statusMsg = await ctx.respond(
-          '🔍 <i>Inspecting OTA ZIP &amp; payload.bin manifest...</i>'
-        );
+        const isGuest = Boolean(ctx.isGuest || isGuestMode(ctx));
+        const statusMsg = !isGuest
+          ? await ctx.respond('🔍 <i>Inspecting OTA ZIP &amp; payload.bin manifest...</i>')
+          : undefined;
 
         let manifest: PayloadManifest;
         try {
@@ -316,33 +333,44 @@ export class DumpModule extends BaseModule {
           return;
         }
 
-        if (!chatId) {
+        const targetChatId = chatId ?? ctx.from?.id;
+        if (!targetChatId) {
           await ctx.respond('❌ Cannot send documents without an active chat.');
           return;
         }
 
-        const replyId = ctx.msg?.message_id;
+        const replyId = chatId ? ctx.msg?.message_id : undefined;
+        let sentCount = 0;
         for (const reqName of parsed.partitions) {
           const part = manifest.partitions.find((p) => p.name.toLowerCase() === reqName);
           if (!part) {
             await ctx.api.sendMessage(
-              chatId,
+              targetChatId,
               `⚠️ Partition <code>${escapeHtml(reqName)}</code> not found in payload.bin.`,
               { parse_mode: 'HTML' }
             );
             continue;
           }
           try {
-            await this.sendExtractedPartition(ctx, manifest, part, chatId, replyId);
+            await this.sendExtractedPartition(ctx, manifest, part, targetChatId, replyId);
+            sentCount++;
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             logger.error({ err, partition: part.name }, 'failed to extract partition');
             await ctx.api.sendMessage(
-              chatId,
+              targetChatId,
               `❌ Failed extracting <code>${escapeHtml(part.name)}</code>: <code>${escapeHtml(msg)}</code>`,
               { parse_mode: 'HTML' }
             );
           }
+        }
+        if (isGuest && !chatId) {
+          const botUsername = ctx.me?.username || 'deltaxapp';
+          await ctx.respond(
+            sentCount > 0
+              ? `✅ <b>Sent ${sentCount} partition(s) to <a href="https://t.me/${escapeHtml(botUsername)}">your DM</a>.</b>`
+              : '❌ <b>No partitions were sent.</b>'
+          );
         }
       },
       {
@@ -351,6 +379,71 @@ export class DumpModule extends BaseModule {
         aliases: ['ota', 'payload'],
       }
     );
+
+    this.on('guest_message:text', async (ctx: BotContext) => {
+      if (ctx.guest?.kind === 'command' || ctx.guest?.kind === 'url') return;
+      const rawText = ctx.msg?.text || ctx.message?.text || '';
+      if (!/https?:\/\/\S+\.zip(?:\?\S*)?/i.test(rawText)) return;
+
+      const parsed = parseDumpArgs(rawText.replace(/^@\w+\s*/i, ''));
+      if (!parsed.url) return;
+
+      try {
+        const manifest = await parsePayloadManifest(parsed.url);
+        const sid = generateSessionId();
+        await this.saveSession(ctx, { id: sid, manifest, createdAt: Date.now() });
+
+        if (!parsed.listOnly && parsed.partitions.length > 0 && ctx.from?.id) {
+          let sentCount = 0;
+          for (const reqName of parsed.partitions) {
+            const part = manifest.partitions.find((p) => p.name.toLowerCase() === reqName);
+            if (!part) continue;
+            await this.sendExtractedPartition(ctx, manifest, part, ctx.from.id);
+            sentCount++;
+          }
+          const botUsername = ctx.me?.username || 'deltaxapp';
+          await ctx.answerGuestQuery({
+            type: 'article',
+            id: `guest_dump_sent_${Date.now()}`,
+            title: `Sent ${sentCount} partition(s) to DM`,
+            description: parsed.partitions.join(', '),
+            input_message_content: {
+              message_text:
+                sentCount > 0
+                  ? `✅ <b>Sent ${sentCount} partition(s) to <a href="https://t.me/${escapeHtml(botUsername)}">your DM</a>.</b>`
+                  : '❌ <b>Requested partition(s) not found in payload.bin.</b>',
+              parse_mode: 'HTML',
+            },
+          });
+          return;
+        }
+
+        const { text, keyboard } = renderDumpMenu(sid, manifest, 1, '/', true);
+        await ctx.answerGuestQuery({
+          type: 'article',
+          id: `guest_dump_${Date.now()}`,
+          title: 'OTA Payload Dumper',
+          description: `${manifest.partitions.length} partitions found`,
+          input_message_content: {
+            message_text: text,
+            parse_mode: 'HTML',
+          },
+          reply_markup: keyboard,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await ctx.answerGuestQuery({
+          type: 'article',
+          id: `guest_dump_err_${Date.now()}`,
+          title: 'Failed to read OTA payload',
+          description: msg.slice(0, 100),
+          input_message_content: {
+            message_text: `❌ <b>Failed to read OTA payload:</b> <code>${escapeHtml(msg)}</code>`,
+            parse_mode: 'HTML',
+          },
+        });
+      }
+    });
 
     // Answer callback queries concurrently
     this.callbackQuery(/^dump:(?!noop)/).fork(async (ctx: BotContext) => {
@@ -398,7 +491,8 @@ export class DumpModule extends BaseModule {
       const [, sid, partName] = match;
       const session = await this.getSession(ctx, sid);
       const chatId = getChatId(ctx);
-      if (!session || !chatId) {
+      const targetChatId = chatId ?? ctx.from?.id;
+      if (!session || !targetChatId) {
         await ctx
           .answerCallbackQuery({ text: 'Session expired. Run /dump again.', show_alert: true })
           .catch(() => {});
@@ -408,14 +502,14 @@ export class DumpModule extends BaseModule {
       const part = session.manifest.partitions.find((p) => p.name === partName);
       if (!part) return;
 
-      const replyId = ctx.callbackQuery?.message?.message_id;
+      const replyId = chatId ? ctx.callbackQuery?.message?.message_id : undefined;
       try {
-        await this.sendExtractedPartition(ctx, session.manifest, part, chatId, replyId);
+        await this.sendExtractedPartition(ctx, session.manifest, part, targetChatId, replyId);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         logger.error({ err, partition: partName }, 'callback partition extract failed');
         await ctx.api.sendMessage(
-          chatId,
+          targetChatId,
           `❌ Failed extracting <code>${escapeHtml(partName)}</code>: <code>${escapeHtml(msg)}</code>`,
           { parse_mode: 'HTML' }
         );
@@ -428,7 +522,8 @@ export class DumpModule extends BaseModule {
       const [, sid, mode] = match;
       const session = await this.getSession(ctx, sid);
       const chatId = getChatId(ctx);
-      if (!session || !chatId) {
+      const targetChatId = chatId ?? ctx.from?.id;
+      if (!session || !targetChatId) {
         await ctx
           .answerCallbackQuery({ text: 'Session expired. Run /dump again.', show_alert: true })
           .catch(() => {});
@@ -436,16 +531,16 @@ export class DumpModule extends BaseModule {
       }
 
       const targets = mode === 'lbv' ? ['lk', 'boot', 'vendor_boot'] : ['lk', 'boot'];
-      const replyId = ctx.callbackQuery?.message?.message_id;
+      const replyId = chatId ? ctx.callbackQuery?.message?.message_id : undefined;
       for (const name of targets) {
         const part = session.manifest.partitions.find((p) => p.name === name);
         if (!part) continue;
         try {
-          await this.sendExtractedPartition(ctx, session.manifest, part, chatId, replyId);
+          await this.sendExtractedPartition(ctx, session.manifest, part, targetChatId, replyId);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           await ctx.api.sendMessage(
-            chatId,
+            targetChatId,
             `❌ Failed extracting <code>${escapeHtml(name)}</code>: <code>${escapeHtml(msg)}</code>`,
             { parse_mode: 'HTML' }
           );

@@ -52,7 +52,8 @@ export class StartModule extends BaseModule {
       if (
         ctx.guest?.kind === 'reply' ||
         ctx.guest?.kind === 'url' ||
-        ctx.guest?.kind === 'command'
+        ctx.guest?.kind === 'command' ||
+        /https?:\/\/\S+\.zip(?:\?\S*)?/i.test(ctx.msg?.text || ctx.message?.text || '')
       ) {
         return;
       }

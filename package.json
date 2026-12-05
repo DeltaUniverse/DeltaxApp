@@ -18,6 +18,7 @@
     "dev": "wrangler dev",
     "prebuild": "node scripts/auto_import.mjs",
     "build": "node scripts/auto_import.mjs && wrangler deploy --dry-run --outdir dist",
+    "build:vercel": "esbuild src/vercel/dump.ts --bundle --platform=node --format=esm --target=node22 --external:cloudflare:sockets --outfile=api/dump.mjs",
     "deploy": "node scripts/auto_import.mjs && wrangler deploy",
     "test": "node --test tests/*.test.mjs",
     "prepare": "husky && node scripts/fix_termux.mjs"
