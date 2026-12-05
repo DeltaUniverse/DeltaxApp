@@ -494,24 +494,5 @@ export async function extractPartitionBytes(
     stream = stream.pipeThrough(new CompressionStream('gzip'));
   }
 
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value && value.length > 0) {
-      chunks.push(value);
-      total += value.length;
-    }
-  }
-
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
-  return out;
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }

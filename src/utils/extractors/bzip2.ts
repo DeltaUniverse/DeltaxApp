@@ -117,6 +117,23 @@ function decodeSymbol(reader: BitReader, table: HuffmanTable): number {
   return table.perm[zvec - table.base[zn]];
 }
 
+let sharedTt: Uint32Array | null = null;
+let sharedOut: Uint8Array | null = null;
+
+function getSharedTt(size: number): Uint32Array {
+  if (!sharedTt || sharedTt.length < size) {
+    sharedTt = new Uint32Array(size);
+  }
+  return sharedTt;
+}
+
+function getSharedOut(size: number): Uint8Array {
+  if (!sharedOut || sharedOut.length < size) {
+    sharedOut = new Uint8Array(size);
+  }
+  return sharedOut;
+}
+
 /**
  * Decompresses a standard BZh[1-9] bzip2 buffer into a raw Uint8Array.
  */
@@ -223,7 +240,7 @@ export function decompressBzip2(input: Uint8Array): Uint8Array {
     const mtfOrder = new Uint8Array(256);
     for (let i = 0; i < nInUse; i++) mtfOrder[i] = seqToUnseq[i];
 
-    const tt = new Uint32Array(maxBlockBytes);
+    const tt = getSharedTt(maxBlockBytes);
     const unzftab = new Int32Array(256);
     let nblock = 0;
 
@@ -287,7 +304,7 @@ export function decompressBzip2(input: Uint8Array): Uint8Array {
       throw new Error('Invalid bzip2 origPtr');
     }
 
-    const outBuf = new Uint8Array(maxBlockBytes);
+    const outBuf = getSharedOut(maxBlockBytes);
     let outLen = 0;
     let tPos = tt[origPtr] >>> 8;
     let blockCrc = 0xffffffff;
@@ -327,7 +344,7 @@ export function decompressBzip2(input: Uint8Array): Uint8Array {
     }
 
     streamCrc = (((streamCrc << 1) | (streamCrc >>> 31)) ^ blockCrc) >>> 0;
-    const blockSlice = outBuf.subarray(0, outLen);
+    const blockSlice = outBuf.slice(0, outLen);
     chunks.push(blockSlice);
     totalLength += outLen;
   }

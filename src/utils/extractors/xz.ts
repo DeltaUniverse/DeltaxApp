@@ -154,6 +154,17 @@ class LenDecoder {
   }
 }
 
+let sharedXzDict: Uint8Array | null = null;
+
+function getSharedXzDict(size: number): Uint8Array {
+  if (!sharedXzDict || sharedXzDict.length < size) {
+    sharedXzDict = new Uint8Array(size);
+  } else {
+    sharedXzDict.fill(0, 0, size);
+  }
+  return sharedXzDict.subarray(0, size);
+}
+
 class Lzma2Decoder {
   private readonly dict: Uint8Array;
   private dictPos = 0;
@@ -185,7 +196,7 @@ class Lzma2Decoder {
   private litProbs = new Uint16Array(0x300 << 3);
 
   constructor(dictSize: number) {
-    this.dict = new Uint8Array(Math.max(4096, dictSize));
+    this.dict = getSharedXzDict(Math.max(4096, dictSize));
     this.resetState();
   }
 
@@ -407,6 +418,9 @@ class Lzma2Decoder {
       totalLen += out.length;
     }
 
+    if (chunks.length === 1) {
+      return { output: chunks[0], bytesRead: pos - startOffset };
+    }
     const result = new Uint8Array(totalLen);
     let off = 0;
     for (const c of chunks) {
