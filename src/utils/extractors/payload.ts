@@ -105,17 +105,28 @@ export async function fetchRange(
   end: number,
   fetchImpl: FetchLike = fetch
 ): Promise<Uint8Array> {
+  const expectedLen = end - start + 1;
   const res = await fetchImpl(url, {
+    cache: 'no-store',
     headers: {
       Range: `bytes=${start}-${end}`,
+      'User-Agent': 'curl/8.5.0',
     },
   });
   if (res.status !== 206 && res.status !== 200) {
+    await res.body?.cancel().catch(() => {});
     throw new Error(`HTTP Range request failed (${res.status}) for bytes=${start}-${end}`);
   }
+  const contentLength = Number(res.headers.get('content-length') || '0');
+  if (res.status === 200 && (contentLength === 0 || contentLength > 16 * 1024 * 1024)) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(
+      `Upstream ignored Range header (HTTP 200, content-length=${contentLength}) for bytes=${start}-${end}`
+    );
+  }
   const buf = new Uint8Array(await res.arrayBuffer());
-  if (res.status === 200 && buf.length > end - start + 1) {
-    // Server ignored Range header and returned full body
+  if (res.status === 200 && buf.length > expectedLen) {
+    // Server ignored Range header on a small payload and returned full body
     return buf.subarray(start, end + 1);
   }
   return buf;
@@ -128,7 +139,12 @@ export async function probeRemoteZip(
   url: string,
   fetchImpl: FetchLike = fetch
 ): Promise<{ totalSize: number }> {
-  const headRes = await fetchImpl(url, { method: 'HEAD' });
+  const headRes = await fetchImpl(url, {
+    method: 'HEAD',
+    cache: 'no-store',
+    headers: { 'User-Agent': 'curl/8.5.0' },
+  });
+  await headRes.body?.cancel().catch(() => {});
   if (!headRes.ok) {
     throw new Error(`Unable to reach URL (HTTP ${headRes.status})`);
   }
@@ -142,8 +158,13 @@ export async function probeRemoteZip(
 
   // Fallback: probe with bytes=0-0
   const probeRes = await fetchImpl(url, {
-    headers: { Range: 'bytes=0-0' },
+    cache: 'no-store',
+    headers: {
+      Range: 'bytes=0-0',
+      'User-Agent': 'curl/8.5.0',
+    },
   });
+  await probeRes.body?.cancel().catch(() => {});
   if (probeRes.status !== 206) {
     throw new Error('Remote server does not support HTTP Range requests (Accept-Ranges: bytes)');
   }
