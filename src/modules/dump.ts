@@ -215,7 +215,7 @@ export class DumpModule extends BaseModule {
     partition: PayloadPartition,
     chatId: number | string,
     replyToMessageId?: number
-  ): Promise<void> {
+  ): Promise<{ fileName: string; fileId?: string; messageId?: number; caption: string } | null> {
     if (partition.size > MAX_PARTITION_RAW_BYTES) {
       await ctx.api.sendMessage(
         chatId,
@@ -225,7 +225,7 @@ export class DumpModule extends BaseModule {
           reply_parameters: replyToMessageId ? { message_id: replyToMessageId } : undefined,
         }
       );
-      return;
+      return null;
     }
 
     await ctx.api.sendChatAction(chatId, 'upload_document').catch(() => {});
@@ -247,11 +247,23 @@ export class DumpModule extends BaseModule {
           replyToMessageId,
         }),
       });
-      const apiJson = (await apiRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const apiJson = (await apiRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        fileName?: string;
+        fileId?: string;
+        messageId?: number;
+        caption?: string;
+      };
       if (!apiRes.ok || !apiJson.ok) {
         throw new Error(apiJson.error || `Vercel dump API failed (HTTP ${apiRes.status})`);
       }
-      return;
+      return {
+        fileName: apiJson.fileName || `${partition.name}.img`,
+        fileId: apiJson.fileId,
+        messageId: apiJson.messageId,
+        caption: apiJson.caption || '',
+      };
     }
 
     const useGzip = partition.size > TELEGRAM_RAW_LIMIT_BYTES;
@@ -269,11 +281,43 @@ export class DumpModule extends BaseModule {
       `• <b>Size:</b> ${sizeLine}\n` +
       `• <b>ROM:</b> <code>${escapeHtml(romName)}</code>`;
 
-    await ctx.api.sendDocument(chatId, new InputFile(bytes, fileName), {
+    const sent = await ctx.api.sendDocument(chatId, new InputFile(bytes, fileName), {
       caption,
       parse_mode: 'HTML',
       reply_parameters: replyToMessageId ? { message_id: replyToMessageId } : undefined,
     });
+    return {
+      fileName,
+      fileId: sent.document?.file_id,
+      messageId: sent.message_id,
+      caption,
+    };
+  }
+
+  private async trySendGuestDirect(
+    ctx: BotContext,
+    manifest: PayloadManifest,
+    part: PayloadPartition,
+    dmChatId: number | string
+  ): Promise<boolean> {
+    const uploaded = await this.sendExtractedPartition(ctx, manifest, part, dmChatId);
+    if (!uploaded?.fileId) return false;
+    try {
+      await ctx.answerGuestQuery({
+        type: 'document',
+        id: `guest_doc_${Date.now()}`,
+        title: uploaded.fileName,
+        document_file_id: uploaded.fileId,
+        caption: uploaded.caption,
+        parse_mode: 'HTML',
+      });
+      if (uploaded.messageId) {
+        await ctx.api.deleteMessage(dmChatId, uploaded.messageId).catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public setup(): void {
@@ -340,6 +384,14 @@ export class DumpModule extends BaseModule {
         }
 
         const replyId = chatId ? ctx.msg?.message_id : undefined;
+        if (isGuest && !chatId && parsed.partitions.length === 1) {
+          const part = manifest.partitions.find(
+            (p) => p.name.toLowerCase() === parsed.partitions[0]
+          );
+          if (part && (await this.trySendGuestDirect(ctx, manifest, part, targetChatId))) {
+            return;
+          }
+        }
         let sentCount = 0;
         for (const reqName of parsed.partitions) {
           const part = manifest.partitions.find((p) => p.name.toLowerCase() === reqName);
@@ -394,6 +446,14 @@ export class DumpModule extends BaseModule {
         await this.saveSession(ctx, { id: sid, manifest, createdAt: Date.now() });
 
         if (!parsed.listOnly && parsed.partitions.length > 0 && ctx.from?.id) {
+          if (parsed.partitions.length === 1) {
+            const part = manifest.partitions.find(
+              (p) => p.name.toLowerCase() === parsed.partitions[0]
+            );
+            if (part && (await this.trySendGuestDirect(ctx, manifest, part, ctx.from.id))) {
+              return;
+            }
+          }
           let sentCount = 0;
           for (const reqName of parsed.partitions) {
             const part = manifest.partitions.find((p) => p.name.toLowerCase() === reqName);

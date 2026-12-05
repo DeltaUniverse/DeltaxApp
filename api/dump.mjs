@@ -1091,7 +1091,14 @@ async function POST(request) {
     if (!tgRes.ok || !tgJson.ok) {
       throw new Error(tgJson.description || `Telegram sendDocument failed (${tgRes.status})`);
     }
-    return jsonResponse(200, { ok: true, fileName, bytes: bytes.length });
+    return jsonResponse(200, {
+      ok: true,
+      fileName,
+      bytes: bytes.length,
+      fileId: tgJson.result?.document?.file_id,
+      messageId: tgJson.result?.message_id,
+      caption,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return jsonResponse(500, { ok: false, error: msg });

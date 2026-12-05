@@ -105,12 +105,23 @@ export async function POST(request: Request): Promise<Response> {
       method: 'POST',
       body: form,
     });
-    const tgJson = await tgRes.json<{ ok: boolean; description?: string }>();
+    const tgJson = await tgRes.json<{
+      ok: boolean;
+      description?: string;
+      result?: { message_id?: number; document?: { file_id?: string } };
+    }>();
     if (!tgRes.ok || !tgJson.ok) {
       throw new Error(tgJson.description || `Telegram sendDocument failed (${tgRes.status})`);
     }
 
-    return jsonResponse(200, { ok: true, fileName, bytes: bytes.length });
+    return jsonResponse(200, {
+      ok: true,
+      fileName,
+      bytes: bytes.length,
+      fileId: tgJson.result?.document?.file_id,
+      messageId: tgJson.result?.message_id,
+      caption,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return jsonResponse(500, { ok: false, error: msg });
