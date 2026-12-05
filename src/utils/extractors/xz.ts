@@ -155,6 +155,7 @@ class LenDecoder {
 }
 
 let sharedXzDict: Uint8Array | null = null;
+let sharedXzOut: Uint8Array | null = null;
 
 function getSharedXzDict(size: number): Uint8Array {
   if (!sharedXzDict || sharedXzDict.length < size) {
@@ -163,6 +164,13 @@ function getSharedXzDict(size: number): Uint8Array {
     sharedXzDict.fill(0, 0, size);
   }
   return sharedXzDict.subarray(0, size);
+}
+
+function getSharedXzOut(size: number): Uint8Array {
+  if (!sharedXzOut || sharedXzOut.length < size) {
+    sharedXzOut = new Uint8Array(size);
+  }
+  return sharedXzOut.subarray(0, size);
 }
 
 class Lzma2Decoder {
@@ -356,7 +364,7 @@ class Lzma2Decoder {
       pos += compSize;
       rc.init();
 
-      const out = new Uint8Array(uncompSize);
+      const out = chunks.length === 0 ? getSharedXzOut(uncompSize) : new Uint8Array(uncompSize);
       let outPos = 0;
       const posMask = (1 << this.pb) - 1;
 
@@ -419,11 +427,12 @@ class Lzma2Decoder {
     }
 
     if (chunks.length === 1) {
-      return { output: chunks[0], bytesRead: pos - startOffset };
+      return { output: chunks[0].slice(), bytesRead: pos - startOffset };
     }
     const result = new Uint8Array(totalLen);
     let off = 0;
-    for (const c of chunks) {
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
       result.set(c, off);
       off += c.length;
     }

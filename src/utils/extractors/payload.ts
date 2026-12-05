@@ -482,7 +482,7 @@ export async function extractPartitionBytes(
     );
   }
 
-  let stream: ReadableStream<Uint8Array> = streamPartition(
+  const rawStream = streamPartition(
     manifest.url,
     manifest.dataStart,
     partition,
@@ -490,9 +490,62 @@ export async function extractPartitionBytes(
     fetchImpl
   );
 
-  if (gzipCompress) {
-    stream = stream.pipeThrough(new CompressionStream('gzip'));
+  if (!gzipCompress) {
+    const out = new Uint8Array(partition.size);
+    const reader = rawStream.getReader();
+    let offset = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.length > 0) {
+        out.set(value, offset);
+        offset += value.length;
+      }
+    }
+    return offset === out.length ? out : out.subarray(0, offset);
   }
 
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  const cs = new CompressionStream('gzip');
+  const writer = cs.writable.getWriter();
+  const gzReader = cs.readable.getReader();
+  const rawReader = rawStream.getReader();
+
+  const gzChunks: Uint8Array[] = [];
+  let gzTotal = 0;
+
+  const drainPromise = (async () => {
+    while (true) {
+      const { done, value } = await gzReader.read();
+      if (done) break;
+      if (value && value.length > 0) {
+        gzChunks.push(value);
+        gzTotal += value.length;
+      }
+    }
+  })();
+
+  try {
+    while (true) {
+      const { done, value } = await rawReader.read();
+      if (done) break;
+      if (value && value.length > 0) {
+        await writer.write(value);
+      }
+    }
+    await writer.close();
+  } catch (err) {
+    await writer.abort(err).catch(() => {});
+    throw err;
+  }
+
+  await drainPromise;
+
+  const out = new Uint8Array(gzTotal);
+  let offset = 0;
+  for (const c of gzChunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  gzChunks.length = 0;
+  return out;
 }
