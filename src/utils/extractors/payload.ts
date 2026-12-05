@@ -107,7 +107,6 @@ export async function fetchRange(
 ): Promise<Uint8Array> {
   const expectedLen = end - start + 1;
   const res = await fetchImpl(url, {
-    cache: 'no-store',
     headers: {
       Range: `bytes=${start}-${end}`,
       'User-Agent': 'curl/8.5.0',
@@ -141,7 +140,6 @@ export async function probeRemoteZip(
 ): Promise<{ totalSize: number }> {
   const headRes = await fetchImpl(url, {
     method: 'HEAD',
-    cache: 'no-store',
     headers: { 'User-Agent': 'curl/8.5.0' },
   });
   await headRes.body?.cancel().catch(() => {});
@@ -158,7 +156,6 @@ export async function probeRemoteZip(
 
   // Fallback: probe with bytes=0-0
   const probeRes = await fetchImpl(url, {
-    cache: 'no-store',
     headers: {
       Range: 'bytes=0-0',
       'User-Agent': 'curl/8.5.0',
