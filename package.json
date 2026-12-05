@@ -41,8 +41,7 @@
     "@grammyjs/auto-retry": "^2.0.2",
     "@grammyjs/parse-mode": "^2.3.0",
     "grammy": "^1.46.0",
-    "hono": "^4.13.13",
-    "xz-decompress": "^0.2.2"
+    "hono": "^4.13.13"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261019.1",

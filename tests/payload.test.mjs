@@ -17,6 +17,7 @@ registerHooks({
 });
 
 const { decompressBzip2 } = await import('../src/utils/extractors/bzip2.ts');
+const { decompressXz } = await import('../src/utils/extractors/xz.ts');
 const { parsePayloadManifest, extractPartitionBytes, MAX_PARTITION_RAW_BYTES, PayloadOpType } =
   await import('../src/utils/extractors/payload.ts');
 
@@ -136,7 +137,19 @@ const BZ2_SAMPLE = Uint8Array.from([
   113,
 ]);
 
+const XZ_SAMPLE = Uint8Array.from([
+  253, 55, 122, 88, 90, 0, 0, 4, 230, 214, 180, 70, 2, 0, 33, 1, 22, 0, 0, 0, 116, 47, 229, 163,
+  224, 0, 59, 0, 27, 93, 0, 36, 25, 73, 152, 111, 16, 13, 26, 202, 174, 58, 196, 67, 71, 166, 56,
+  192, 208, 227, 127, 48, 191, 101, 247, 175, 64, 0, 0, 0, 180, 145, 247, 69, 91, 21, 209, 135, 0,
+  1, 55, 60, 152, 105, 238, 159, 31, 182, 243, 125, 1, 0, 0, 0, 0, 4, 89, 90,
+]);
+
 describe('Deltax App - OTA Payload Range Extractor & Bzip2', () => {
+  test('decompressXz decodes standard XZ (LZMA2) stream byte-for-byte', () => {
+    const out = decompressXz(XZ_SAMPLE);
+    const text = new TextDecoder().decode(out);
+    assert.equal(text, 'Hello DeltaxApp XZ! '.repeat(3));
+  });
   test('decompressBzip2 decodes standard BZh9 stream byte-for-byte', () => {
     const out = decompressBzip2(BZ2_SAMPLE);
     const text = new TextDecoder().decode(out);

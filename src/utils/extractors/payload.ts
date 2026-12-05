@@ -5,6 +5,7 @@
  */
 
 import { decompressBzip2 } from './bzip2';
+import { decompressXz } from './xz';
 
 export const MAX_PARTITION_RAW_BYTES = 128 * 1024 * 1024; // 128 MB Worker safety guard
 export const TELEGRAM_RAW_LIMIT_BYTES = 48 * 1024 * 1024; // 48 MB raw -> gzip above this
@@ -411,37 +412,6 @@ export async function parsePayloadManifest(
   };
 }
 
-async function decompressXz(compressed: Uint8Array): Promise<Uint8Array> {
-  const { XzReadableStream } = await import('xz-decompress');
-  const inputStream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(compressed);
-      controller.close();
-    },
-  });
-  const xzStream = new XzReadableStream(inputStream);
-  const reader = xzStream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      total += value.length;
-    }
-  }
-
-  const out = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    out.set(c, off);
-    off += c.length;
-  }
-  return out;
-}
-
 /**
  * Streams a single partition's decoded raw image bytes sequentially.
  */
@@ -482,7 +452,7 @@ export function streamPartition(
         } else if (op.type === PayloadOpType.REPLACE_BZ) {
           chunk = decompressBzip2(raw);
         } else if (op.type === PayloadOpType.REPLACE_XZ) {
-          chunk = await decompressXz(raw);
+          chunk = decompressXz(raw);
         } else {
           throw new Error(`Unsupported payload operation type: ${op.type}`);
         }
