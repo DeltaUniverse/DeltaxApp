@@ -4,7 +4,7 @@
  * CLI Scaffolding tool for Telegram Bot Modules.
  * Usage:
  *   npm run make:module <module-name>
- *   node scripts/create-module.mjs <module-name>
+ *   node scripts/create_module.mjs <module-name>
  */
 
 import fs from 'node:fs';
@@ -59,7 +59,7 @@ if (fs.existsSync(targetFile)) {
 }
 
 const template = `import { BaseModule, type CommandContext } from '../core';
-import { html, code } from '../html';
+import { html } from '../html';
 
 export class ${className} extends BaseModule {
   readonly id = '${moduleId}';
@@ -85,7 +85,7 @@ console.log(`[Module] Successfully created module: src/modules/${sanitized}.ts`)
 
 // Trigger auto-import to register the new module immediately
 try {
-  execSync('node scripts/auto-import.mjs', { cwd: rootDir, stdio: 'inherit' });
+  execSync('node scripts/auto_import.mjs', { cwd: rootDir, stdio: 'inherit' });
   console.log(`[Module] Auto-import updated with ${className}.`);
 } catch (err) {
   console.error('\x1b[31mFailed to run auto-import generator:\x1b[0m', err);

@@ -14,7 +14,7 @@ const indexPath = path.resolve(modulesDir, 'index.ts');
 describe('Deltax App - Module System & Event Handling', () => {
   test('discovers and loads all core modules in AUTO_MODULES', () => {
     // Run the auto-import script to ensure index.ts is up to date
-    execSync('node scripts/auto-import.mjs', { cwd: rootDir, stdio: 'pipe' });
+    execSync('node scripts/auto_import.mjs', { cwd: rootDir, stdio: 'pipe' });
 
     assert.ok(fs.existsSync(indexPath), 'src/modules/index.ts must exist');
     const content = fs.readFileSync(indexPath, 'utf-8');

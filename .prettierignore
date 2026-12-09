@@ -3,3 +3,6 @@ dist/
 .wrangler/
 package-lock.json
 .husky/
+api/dump.mjs
+src/modules/index.ts
+.claude/

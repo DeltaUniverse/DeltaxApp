@@ -1,17 +1,39 @@
+// src/utils/escape_html.ts
+function escapeHtml(value) {
+  if (value === null || value === void 0) return "";
+  const str = typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" || typeof value === "bigint" ? value.toString() : typeof value.toString === "function" && value.toString !== Object.prototype.toString ? value.toString() : JSON.stringify(value);
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// src/utils/dump_caption.ts
+function formatPartitionSize(bytes) {
+  const mebibytes = Number((bytes / (1024 * 1024)).toFixed(2));
+  return `${mebibytes} MiB`;
+}
+function renderDumpCaption(fileName, archiveName, partition, compressedSize) {
+  const size = formatPartitionSize(partition.size);
+  const sizeLine = compressedSize === void 0 ? size : `${size} \u2192 ${formatPartitionSize(compressedSize)} (gzip)`;
+  return `<b>${escapeHtml(fileName)}</b>
+
+Partition: <code>${escapeHtml(partition.name)}</code>
+Size: <code>${escapeHtml(sizeLine)}</code>
+Archive: <code>${escapeHtml(archiveName)}</code>`;
+}
+
 // src/utils/extractors/bzip2.ts
 var CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
     let c = i << 24;
     for (let j = 0; j < 8; j++) {
-      c = c & 2147483648 ? (c << 1) ^ 79764919 : c << 1;
+      c = c & 2147483648 ? c << 1 ^ 79764919 : c << 1;
     }
     table[i] = c >>> 0;
   }
   return table;
 })();
 function updateBzip2Crc(crc, byte) {
-  return ((crc << 8) ^ CRC32_TABLE[((crc >>> 24) ^ byte) & 255]) >>> 0;
+  return (crc << 8 ^ CRC32_TABLE[(crc >>> 24 ^ byte) & 255]) >>> 0;
 }
 var BitReader = class {
   pos = 0;
@@ -24,13 +46,13 @@ var BitReader = class {
   readBits(n) {
     while (this.bitCount < n) {
       if (this.pos >= this.data.length) {
-        throw new Error('Unexpected end of bzip2 stream');
+        throw new Error("Unexpected end of bzip2 stream");
       }
-      this.bitBuf = (this.bitBuf << 8) | this.data[this.pos++];
+      this.bitBuf = this.bitBuf << 8 | this.data[this.pos++];
       this.bitCount += 8;
     }
     const shift = this.bitCount - n;
-    const val = (this.bitBuf >>> shift) & ((1 << n) - 1);
+    const val = this.bitBuf >>> shift & (1 << n) - 1;
     this.bitCount = shift;
     this.bitBuf &= (1 << shift) - 1;
     return val;
@@ -38,7 +60,7 @@ var BitReader = class {
   readUint32() {
     const hi = this.readBits(16);
     const lo = this.readBits(16);
-    return ((hi << 16) | lo) >>> 0;
+    return (hi << 16 | lo) >>> 0;
   }
 };
 function buildHuffmanTable(lengths, alphaSize) {
@@ -66,7 +88,7 @@ function buildHuffmanTable(lengths, alphaSize) {
     base[i] += base[i - 1];
   }
   for (let i = minLen; i <= maxLen; i++) {
-    const vec = limit[i - 1] === 0 && i === minLen ? 0 : (limit[i - 1] + 1) << 1;
+    const vec = limit[i - 1] === 0 && i === minLen ? 0 : limit[i - 1] + 1 << 1;
     const count = base[i + 1] - base[i];
     limit[i] = vec + count - 1;
   }
@@ -74,7 +96,7 @@ function buildHuffmanTable(lengths, alphaSize) {
   let code = 0;
   for (let i = minLen; i <= maxLen; i++) {
     codeBase[i] = code - base[i];
-    code = (limit[i] + 1) << 1;
+    code = limit[i] + 1 << 1;
   }
   return { minLen, maxLen, limit, base: codeBase, perm };
 }
@@ -84,9 +106,9 @@ function decodeSymbol(reader, table) {
   while (zvec > table.limit[zn]) {
     zn++;
     if (zn > table.maxLen) {
-      throw new Error('Invalid bzip2 Huffman code');
+      throw new Error("Invalid bzip2 Huffman code");
     }
-    zvec = (zvec << 1) | reader.readBits(1);
+    zvec = zvec << 1 | reader.readBits(1);
   }
   return table.perm[zvec - table.base[zn]];
 }
@@ -106,7 +128,7 @@ function getSharedOut(size) {
 }
 function decompressBzip2(input) {
   if (input.length < 4 || input[0] !== 66 || input[1] !== 90 || input[2] !== 104) {
-    throw new Error('Invalid bzip2 header (expected BZh)');
+    throw new Error("Invalid bzip2 header (expected BZh)");
   }
   const blockSizeLevel = input[3] - 48;
   if (blockSizeLevel < 1 || blockSizeLevel > 9) {
@@ -123,34 +145,34 @@ function decompressBzip2(input) {
     if (magicHi === 1536581 && magicLo === 3690640) {
       const storedStreamCrc = reader.readUint32();
       if (storedStreamCrc !== streamCrc) {
-        throw new Error('bzip2 stream CRC mismatch');
+        throw new Error("bzip2 stream CRC mismatch");
       }
       break;
     }
     if (magicHi !== 3227993 || magicLo !== 2511705) {
-      throw new Error('Invalid bzip2 block magic');
+      throw new Error("Invalid bzip2 block magic");
     }
     const expectedBlockCrc = reader.readUint32();
     const randomized = reader.readBits(1);
     if (randomized !== 0) {
-      throw new Error('Randomized bzip2 blocks are not supported');
+      throw new Error("Randomized bzip2 blocks are not supported");
     }
     const origPtr = reader.readBits(24);
     const inUse16 = reader.readBits(16);
     const seqToUnseq = new Uint8Array(256);
     let nInUse = 0;
     for (let i = 0; i < 16; i++) {
-      if ((inUse16 & (1 << (15 - i))) !== 0) {
+      if ((inUse16 & 1 << 15 - i) !== 0) {
         const subMap = reader.readBits(16);
         for (let j = 0; j < 16; j++) {
-          if ((subMap & (1 << (15 - j))) !== 0) {
+          if ((subMap & 1 << 15 - j) !== 0) {
             seqToUnseq[nInUse++] = i * 16 + j;
           }
         }
       }
     }
     if (nInUse === 0) {
-      throw new Error('Empty bzip2 symbol map');
+      throw new Error("Empty bzip2 symbol map");
     }
     const alphaSize = nInUse + 2;
     const nGroups = reader.readBits(3);
@@ -160,7 +182,7 @@ function decompressBzip2(input) {
       let j = 0;
       while (reader.readBits(1) === 1) {
         j++;
-        if (j >= nGroups) throw new Error('Invalid bzip2 selector');
+        if (j >= nGroups) throw new Error("Invalid bzip2 selector");
       }
       selectorsMtf[i] = j;
     }
@@ -198,7 +220,7 @@ function decompressBzip2(input) {
     const nextSym = () => {
       if (groupPos === 50) {
         groupNo++;
-        if (groupNo >= nSelectors) throw new Error('bzip2 selector overflow');
+        if (groupNo >= nSelectors) throw new Error("bzip2 selector overflow");
         currentTable = tables[selectors[groupNo]];
         groupPos = 0;
       }
@@ -241,7 +263,7 @@ function decompressBzip2(input) {
       tt[cftab[uc]++] |= i << 8;
     }
     if (origPtr >= nblock) {
-      throw new Error('Invalid bzip2 origPtr');
+      throw new Error("Invalid bzip2 origPtr");
     }
     const outBuf = getSharedOut(maxBlockBytes);
     let outLen = 0;
@@ -274,9 +296,9 @@ function decompressBzip2(input) {
     void count;
     blockCrc = (blockCrc ^ 4294967295) >>> 0;
     if (blockCrc !== expectedBlockCrc) {
-      throw new Error('bzip2 block CRC mismatch');
+      throw new Error("bzip2 block CRC mismatch");
     }
-    streamCrc = (((streamCrc << 1) | (streamCrc >>> 31)) ^ blockCrc) >>> 0;
+    streamCrc = ((streamCrc << 1 | streamCrc >>> 31) ^ blockCrc) >>> 0;
     const blockSlice = outBuf.slice(0, outLen);
     chunks.push(blockSlice);
     totalLength += outLen;
@@ -299,7 +321,7 @@ var CHECK_SIZE_MAP = {
   // CRC32
   4: 8,
   // CRC64
-  10: 32,
+  10: 32
   // SHA-256
 };
 var K_NUM_POS_STATES_MAX = 16;
@@ -334,26 +356,20 @@ var RangeDecoder = class {
   }
   init() {
     if (this.pos + 5 > this.buf.length) {
-      throw new Error('Truncated LZMA range coder header');
+      throw new Error("Truncated LZMA range coder header");
     }
     if (this.buf[this.pos] !== 0) {
-      throw new Error('Invalid LZMA range coder leading byte');
+      throw new Error("Invalid LZMA range coder leading byte");
     }
     this.pos++;
-    this.code =
-      ((this.buf[this.pos] << 24) |
-        (this.buf[this.pos + 1] << 16) |
-        (this.buf[this.pos + 2] << 8) |
-        this.buf[this.pos + 3]) >>>
-      0;
+    this.code = (this.buf[this.pos] << 24 | this.buf[this.pos + 1] << 16 | this.buf[this.pos + 2] << 8 | this.buf[this.pos + 3]) >>> 0;
     this.pos += 4;
     this.range = 4294967295;
   }
   normalize() {
     if (this.range < K_TOP_VALUE) {
-      this.range = (this.range << 8) >>> 0;
-      this.code =
-        ((this.code << 8) | (this.pos < this.buf.length ? this.buf[this.pos++] : 0)) >>> 0;
+      this.range = this.range << 8 >>> 0;
+      this.code = (this.code << 8 | (this.pos < this.buf.length ? this.buf[this.pos++] : 0)) >>> 0;
     }
   }
   decodeBit(probs, index) {
@@ -361,12 +377,12 @@ var RangeDecoder = class {
     const bound = (this.range >>> K_NUM_BIT_MODEL_TOTAL_BITS) * prob;
     if (this.code < bound) {
       this.range = bound >>> 0;
-      probs[index] = prob + ((K_BIT_MODEL_TOTAL - prob) >>> K_NUM_MOVE_BITS);
+      probs[index] = prob + (K_BIT_MODEL_TOTAL - prob >>> K_NUM_MOVE_BITS);
       this.normalize();
       return 0;
     }
-    this.range = (this.range - bound) >>> 0;
-    this.code = (this.code - bound) >>> 0;
+    this.range = this.range - bound >>> 0;
+    this.code = this.code - bound >>> 0;
     probs[index] = prob - (prob >>> K_NUM_MOVE_BITS);
     this.normalize();
     return 1;
@@ -375,9 +391,9 @@ var RangeDecoder = class {
     let res = 0;
     for (let i = numBits; i > 0; i--) {
       this.range >>>= 1;
-      const t = (this.code - this.range) >>> 31;
-      this.code = (this.code - (this.range & (t - 1))) >>> 0;
-      res = (res << 1) | (1 - t);
+      const t = this.code - this.range >>> 31;
+      this.code = this.code - (this.range & t - 1) >>> 0;
+      res = res << 1 | 1 - t;
       this.normalize();
     }
     return res;
@@ -385,7 +401,7 @@ var RangeDecoder = class {
   bitTreeDecode(probs, offset, numBits) {
     let m = 1;
     for (let i = 0; i < numBits; i++) {
-      m = (m << 1) | this.decodeBit(probs, offset + m);
+      m = m << 1 | this.decodeBit(probs, offset + m);
     }
     return m - (1 << numBits);
   }
@@ -394,7 +410,7 @@ var RangeDecoder = class {
     let symbol = 0;
     for (let i = 0; i < numBits; i++) {
       const bit = this.decodeBit(probs, offset + m);
-      m = (m << 1) | bit;
+      m = m << 1 | bit;
       symbol |= bit << i;
     }
     return symbol;
@@ -416,16 +432,9 @@ var LenDecoder = class {
       return rc.bitTreeDecode(this.low, posState * K_LEN_NUM_LOW_SYMBOLS, K_LEN_NUM_LOW_BITS);
     }
     if (rc.decodeBit(this.choice, 1) === 0) {
-      return (
-        K_LEN_NUM_LOW_SYMBOLS +
-        rc.bitTreeDecode(this.mid, posState * K_LEN_NUM_MID_SYMBOLS, K_LEN_NUM_MID_BITS)
-      );
+      return K_LEN_NUM_LOW_SYMBOLS + rc.bitTreeDecode(this.mid, posState * K_LEN_NUM_MID_SYMBOLS, K_LEN_NUM_MID_BITS);
     }
-    return (
-      K_LEN_NUM_LOW_SYMBOLS +
-      K_LEN_NUM_MID_SYMBOLS +
-      rc.bitTreeDecode(this.high, 0, K_LEN_NUM_HIGH_BITS)
-    );
+    return K_LEN_NUM_LOW_SYMBOLS + K_LEN_NUM_MID_SYMBOLS + rc.bitTreeDecode(this.high, 0, K_LEN_NUM_HIGH_BITS);
   }
 };
 var sharedXzDict = null;
@@ -505,7 +514,7 @@ var Lzma2Decoder = class {
     this.lc = lc;
     this.lp = lp;
     this.pb = pb;
-    const litSize = 768 << (lc + lp);
+    const litSize = 768 << lc + lp;
     if (this.litProbs.length !== litSize) {
       this.litProbs = new Uint16Array(litSize);
     }
@@ -525,23 +534,23 @@ var Lzma2Decoder = class {
     return outPos + 1;
   }
   decodeLiteral(rc, totalOut, prevByte) {
-    const litState = ((totalOut & ((1 << this.lp) - 1)) << this.lc) | (prevByte >>> (8 - this.lc));
+    const litState = (totalOut & (1 << this.lp) - 1) << this.lc | prevByte >>> 8 - this.lc;
     const base = litState * 768;
     let symbol = 1;
     if (this.state >= 7) {
       let matchByte = this.getDictByte(this.rep0);
       do {
-        const matchBit = (matchByte >>> 7) & 1;
-        matchByte = (matchByte << 1) & 255;
-        const bit = rc.decodeBit(this.litProbs, base + ((1 + matchBit) << 8) + symbol);
-        symbol = (symbol << 1) | bit;
+        const matchBit = matchByte >>> 7 & 1;
+        matchByte = matchByte << 1 & 255;
+        const bit = rc.decodeBit(this.litProbs, base + (1 + matchBit << 8) + symbol);
+        symbol = symbol << 1 | bit;
         if (matchBit !== bit) {
           break;
         }
       } while (symbol < 256);
     }
     while (symbol < 256) {
-      symbol = (symbol << 1) | rc.decodeBit(this.litProbs, base + symbol);
+      symbol = symbol << 1 | rc.decodeBit(this.litProbs, base + symbol);
     }
     return symbol & 255;
   }
@@ -552,7 +561,7 @@ var Lzma2Decoder = class {
       return slot;
     }
     const numDirectBits = (slot >> 1) - 1;
-    let dist = (2 | (slot & 1)) << numDirectBits;
+    let dist = (2 | slot & 1) << numDirectBits;
     if (slot < K_END_POS_MODEL_INDEX) {
       dist += rc.reverseBitTreeDecode(this.posDecoders, dist - slot, numDirectBits);
     } else {
@@ -575,7 +584,7 @@ var Lzma2Decoder = class {
           this.dictPos = 0;
           this.dictFull = false;
         }
-        const uncompSize2 = ((input[pos] << 8) | input[pos + 1]) + 1;
+        const uncompSize2 = (input[pos] << 8 | input[pos + 1]) + 1;
         pos += 2;
         const slice = input.subarray(pos, pos + uncompSize2);
         pos += uncompSize2;
@@ -593,9 +602,9 @@ var Lzma2Decoder = class {
       if ((ctrl & 128) === 0) {
         throw new Error(`Invalid LZMA2 chunk control byte: 0x${ctrl.toString(16)}`);
       }
-      const resetMode = (ctrl >> 5) & 3;
-      const uncompSize = (((ctrl & 31) << 16) | (input[pos] << 8) | input[pos + 1]) + 1;
-      const compSize = ((input[pos + 2] << 8) | input[pos + 3]) + 1;
+      const resetMode = ctrl >> 5 & 3;
+      const uncompSize = ((ctrl & 31) << 16 | input[pos] << 8 | input[pos + 1]) + 1;
+      const compSize = (input[pos + 2] << 8 | input[pos + 3]) + 1;
       pos += 4;
       if (resetMode >= 2) {
         const propByte = input[pos++];
@@ -693,21 +702,21 @@ function readXzVarint(buf, pos) {
     }
     shift += 7;
   }
-  throw new Error('Truncated XZ varint');
+  throw new Error("Truncated XZ varint");
 }
 function decodeLzma2DictSize(propByte) {
   const bits = propByte & 63;
   if (bits > 40) throw new Error(`Invalid LZMA2 dict prop: ${bits}`);
   if (bits === 40) return 4294967295;
-  return (2 | (bits & 1)) << (Math.floor(bits / 2) + 11);
+  return (2 | bits & 1) << Math.floor(bits / 2) + 11;
 }
 function decompressXz(input) {
   if (input.length < 24) {
-    throw new Error('Invalid XZ stream (too short)');
+    throw new Error("Invalid XZ stream (too short)");
   }
   for (let i = 0; i < XZ_MAGIC.length; i++) {
     if (input[i] !== XZ_MAGIC[i]) {
-      throw new Error('Invalid XZ magic bytes');
+      throw new Error("Invalid XZ magic bytes");
     }
   }
   const checkType = input[7] & 15;
@@ -752,7 +761,7 @@ function decompressXz(input) {
     const decoder = new Lzma2Decoder(dictSize);
     const { output, bytesRead } = decoder.decodeBlock(input, pos);
     pos += bytesRead;
-    const pad = (4 - (bytesRead % 4)) % 4;
+    const pad = (4 - bytesRead % 4) % 4;
     pos += pad + checkSize;
     blocks.push(output);
     totalLength += output.length;
@@ -779,18 +788,18 @@ var PayloadOpType = {
   REPLACE_XZ: 8,
   ZERO: 10,
   DISCARD: 11,
-  ZSTD: 17,
+  ZSTD: 17
 };
 var rangeBypassedHosts = /* @__PURE__ */ new Set();
 async function socketFetchRange(url, start, end, redirectsLeft = 3) {
-  const { connect } = await import('cloudflare:sockets');
+  const { connect } = await import("cloudflare:sockets");
   const parsed = new URL(url);
-  const isHttps = parsed.protocol === 'https:';
+  const isHttps = parsed.protocol === "https:";
   const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
   const expectedLen = end - start + 1;
   const socket = connect(
     { hostname: parsed.hostname, port },
-    { secureTransport: isHttps ? 'on' : 'off', allowHalfOpen: false }
+    { secureTransport: isHttps ? "on" : "off", allowHalfOpen: false }
   );
   try {
     const writer = socket.writable.getWriter();
@@ -816,7 +825,7 @@ Connection: close\r
       headerChunks.push(value);
       headerTotal += value.length;
       if (headerTotal > 64 * 1024) {
-        throw new Error('HTTP response headers exceeded 64 KB');
+        throw new Error("HTTP response headers exceeded 64 KB");
       }
       const buf = new Uint8Array(headerTotal);
       let off = 0;
@@ -833,26 +842,27 @@ Connection: close\r
       }
     }
     if (headerEndIdx === -1 || !combinedHeader) {
-      throw new Error('Malformed HTTP response from upstream socket');
+      throw new Error("Malformed HTTP response from upstream socket");
     }
     const headerStr = new TextDecoder().decode(combinedHeader.subarray(0, headerEndIdx));
-    const lines = headerStr.split('\r\n');
+    const lines = headerStr.split("\r\n");
     const statusMatch = lines[0]?.match(/^HTTP\/\d\.\d\s+(\d+)/);
     const status = statusMatch ? Number(statusMatch[1]) : 0;
-    let locationHeader = '';
+    let locationHeader = "";
     let contentLength = 0;
     for (let i = 1; i < lines.length; i++) {
-      const colon = lines[i].indexOf(':');
+      const colon = lines[i].indexOf(":");
       if (colon === -1) continue;
       const k = lines[i].slice(0, colon).trim().toLowerCase();
       const v = lines[i].slice(colon + 1).trim();
-      if (k === 'location') locationHeader = v;
-      else if (k === 'content-length') contentLength = Number(v) || 0;
+      if (k === "location") locationHeader = v;
+      else if (k === "content-length") contentLength = Number(v) || 0;
     }
     if ((status === 301 || status === 302 || status === 307 || status === 308) && locationHeader) {
-      if (redirectsLeft <= 0) throw new Error('Too many HTTP redirects');
+      if (redirectsLeft <= 0) throw new Error("Too many HTTP redirects");
       const nextUrl = new URL(locationHeader, url).href;
-      await socket.close().catch(() => {});
+      await socket.close().catch(() => {
+      });
       return socketFetchRange(nextUrl, start, end, redirectsLeft - 1);
     }
     if (status !== 206 && !(status === 200 && contentLength === expectedLen)) {
@@ -872,7 +882,8 @@ Connection: close\r
     }
     return bodyOffset === expectedLen ? out : out.subarray(0, bodyOffset);
   } finally {
-    await socket.close().catch(() => {});
+    await socket.close().catch(() => {
+    });
   }
 }
 async function fetchRange(url, start, end, fetchImpl = fetch) {
@@ -884,18 +895,20 @@ async function fetchRange(url, start, end, fetchImpl = fetch) {
   const res = await fetchImpl(url, {
     headers: {
       Range: `bytes=${start}-${end}`,
-      'Accept-Encoding': 'identity',
-      'User-Agent': 'curl/8.5.0',
+      "Accept-Encoding": "identity",
+      "User-Agent": "curl/8.5.0"
     },
-    cf: { cacheTtl: 0 },
+    cf: { cacheTtl: 0 }
   });
   if (res.status !== 206 && res.status !== 200) {
-    await res.body?.cancel().catch(() => {});
+    await res.body?.cancel().catch(() => {
+    });
     throw new Error(`HTTP Range request failed (${res.status}) for bytes=${start}-${end}`);
   }
-  const contentLength = Number(res.headers.get('content-length') || '0');
+  const contentLength = Number(res.headers.get("content-length") || "0");
   if (res.status === 200 && (contentLength === 0 || contentLength > 16 * 1024 * 1024)) {
-    await res.body?.cancel().catch(() => {});
+    await res.body?.cancel().catch(() => {
+    });
     if (fetchImpl === fetch) {
       rangeBypassedHosts.add(host);
       return socketFetchRange(url, start, end);
@@ -946,7 +959,7 @@ function streamPartition(url, dataStart, partition, blockSize, fetchImpl = fetch
       const toEnqueue = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
       emittedBytes += toEnqueue.length;
       controller.enqueue(toEnqueue);
-    },
+    }
   });
 }
 async function extractPartitionBytes(manifest, partition, gzipCompress, fetchImpl = fetch) {
@@ -976,7 +989,7 @@ async function extractPartitionBytes(manifest, partition, gzipCompress, fetchImp
     }
     return offset2 === out2.length ? out2 : out2.subarray(0, offset2);
   }
-  const cs = new CompressionStream('gzip');
+  const cs = new CompressionStream("gzip");
   const writer = cs.writable.getWriter();
   const gzReader = cs.readable.getReader();
   const rawReader = rawStream.getReader();
@@ -1002,7 +1015,8 @@ async function extractPartitionBytes(manifest, partition, gzipCompress, fetchImp
     }
     await writer.close();
   } catch (err) {
-    await writer.abort(err).catch(() => {});
+    await writer.abort(err).catch(() => {
+    });
     throw err;
   }
   await drainPromise;
@@ -1024,34 +1038,34 @@ function getNodeEnv() {
 function jsonResponse(status, payload) {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { "Content-Type": "application/json" }
   });
 }
 async function POST(request) {
   const env = getNodeEnv();
   const expectedSecret = env.DUMP_API_SECRET;
-  const providedSecret = request.headers.get('x-dump-secret');
+  const providedSecret = request.headers.get("x-dump-secret");
   if (!expectedSecret || providedSecret !== expectedSecret) {
-    return jsonResponse(401, { ok: false, error: 'Unauthorized' });
+    return jsonResponse(401, { ok: false, error: "Unauthorized" });
   }
   const botToken = env.BOT_TOKEN;
   if (!botToken) {
-    return jsonResponse(500, { ok: false, error: 'BOT_TOKEN is not configured on Vercel' });
+    return jsonResponse(500, { ok: false, error: "BOT_TOKEN is not configured on Vercel" });
   }
   let body;
   try {
     body = await request.json();
   } catch {
-    return jsonResponse(400, { ok: false, error: 'Invalid JSON body' });
+    return jsonResponse(400, { ok: false, error: "Invalid JSON body" });
   }
   const { url, dataStart, blockSize, partition, chatId, replyToMessageId } = body;
   if (!url || !partition?.name || !chatId) {
-    return jsonResponse(400, { ok: false, error: 'Missing required fields' });
+    return jsonResponse(400, { ok: false, error: "Missing required fields" });
   }
   if (partition.size > MAX_PARTITION_RAW_BYTES) {
     return jsonResponse(413, {
       ok: false,
-      error: `Partition "${partition.name}" exceeds 128 MB limit`,
+      error: `Partition "${partition.name}" exceeds the 128 MiB extraction limit`
     });
   }
   try {
@@ -1061,31 +1075,29 @@ async function POST(request) {
       payloadStart: 0,
       dataStart,
       blockSize,
-      partitions: [partition],
+      partitions: [partition]
     };
     const useGzip = partition.size > TELEGRAM_RAW_LIMIT_BYTES;
     const fileName = useGzip ? `${partition.name}.img.gz` : `${partition.name}.img`;
     const bytes = await extractPartitionBytes(manifest, partition, useGzip);
-    const romName = url.split('/').pop()?.split('?')[0] || 'ota.zip';
-    const sizeLine = useGzip
-      ? `<code>${(partition.size / (1024 * 1024)).toFixed(2)} MB</code> \u2192 <code>${(bytes.length / (1024 * 1024)).toFixed(2)} MB</code> (gzip)`
-      : `<code>${(partition.size / (1024 * 1024)).toFixed(2)} MB</code>`;
-    const caption = `<b>${fileName}</b>
-
-\u2022 <b>Partition:</b> <code>${partition.name}</code>
-\u2022 <b>Size:</b> ${sizeLine}
-\u2022 <b>ROM:</b> <code>${romName}</code>`;
+    const archiveName = url.split("/").pop()?.split("?")[0] || "ota.zip";
+    const caption = renderDumpCaption(
+      fileName,
+      archiveName,
+      partition,
+      useGzip ? bytes.length : void 0
+    );
     const form = new FormData();
-    form.append('chat_id', String(chatId));
-    form.append('caption', caption);
-    form.append('parse_mode', 'HTML');
+    form.append("chat_id", String(chatId));
+    form.append("caption", caption);
+    form.append("parse_mode", "HTML");
     if (replyToMessageId) {
-      form.append('reply_parameters', JSON.stringify({ message_id: replyToMessageId }));
+      form.append("reply_parameters", JSON.stringify({ message_id: replyToMessageId }));
     }
-    form.append('document', new Blob([bytes], { type: 'application/octet-stream' }), fileName);
+    form.append("document", new Blob([bytes], { type: "application/octet-stream" }), fileName);
     const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendDocument`, {
-      method: 'POST',
-      body: form,
+      method: "POST",
+      body: form
     });
     const tgJson = await tgRes.json();
     if (!tgRes.ok || !tgJson.ok) {
@@ -1097,11 +1109,13 @@ async function POST(request) {
       bytes: bytes.length,
       fileId: tgJson.result?.document?.file_id,
       messageId: tgJson.result?.message_id,
-      caption,
+      caption
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return jsonResponse(500, { ok: false, error: msg });
   }
 }
-export { POST };
+export {
+  POST
+};

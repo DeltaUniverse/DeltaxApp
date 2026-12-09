@@ -5,7 +5,14 @@ import globals from 'globals';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', '.wrangler/**', 'node_modules/**', '.husky/**'],
+    ignores: [
+      'dist/**',
+      '.wrangler/**',
+      'node_modules/**',
+      '.husky/**',
+      'api/dump.mjs',
+      '.claude/**',
+    ],
   },
   eslint.configs.recommended,
   {

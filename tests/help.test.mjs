@@ -57,27 +57,6 @@ function buildHelpKeyboard(modules, page = 1, isGuest = false) {
   return { inline_keyboard: rows };
 }
 
-function renderHelpMainMenu(modules, page = 1, _botUsername = 'deltabot', isGuest = false) {
-  const filtered = filterHelpModules(modules);
-  const totalItems = filtered.length;
-  const totalPages = Math.max(1, Math.ceil(totalItems / HELP_PAGE_SIZE));
-  const currentPage = Math.max(1, Math.min(page, totalPages));
-  const pageSuffix = totalPages > 1 ? ` (${currentPage}/${totalPages})` : '';
-
-  const text =
-    `<b>Help Menu</b>${pageSuffix}\n\n` +
-    `Select a module to view available commands and features.\n\n` +
-    `<blockquote expandable>` +
-    `<b>Information:</b>\n` +
-    `• Tap a module button to see its command syntax.\n` +
-    `• Direct lookup: <code>/help &lt;module&gt;</code> (e.g. <code>/help ping</code>).\n` +
-    `• Registered Modules: <b>${totalItems}</b>` +
-    `</blockquote>`;
-
-  const keyboard = buildHelpKeyboard(filtered, currentPage, isGuest);
-  return { text, keyboard };
-}
-
 function renderModuleHelp(mod, prefix = '/', returnPage = 1, isGuest = false) {
   let text =
     `<b>${mod.name} Module</b> (<code>v${mod.version || '1.0.0'}</code>)\n` +
@@ -234,30 +213,5 @@ describe('Deltax App - Help Module & Interactive Navigation', () => {
     const p1CloseRow = p1Rows[4];
     assert.equal(p1CloseRow.length, 1);
     assert.equal(p1CloseRow[0].text, 'Close');
-  });
-
-  test('renderHelpMainMenu excludes help module from module count and text', () => {
-    const { text, keyboard } = renderHelpMainMenu(sampleModules, 1, 'deltabot', false);
-    assert.ok(text.includes('<b>Help Menu</b>'));
-    assert.ok(
-      text.includes('Registered Modules: <b>3</b>'),
-      'Should count 3 modules excluding help'
-    );
-    assert.ok(keyboard.inline_keyboard.length > 0);
-  });
-
-  test('StartModule structure has vertical buttons: Catch me and Help', () => {
-    const botUsername = 'deltabot';
-    const keyboard = {
-      inline_keyboard: [
-        [{ text: 'Catch me', url: `https://t.me/${botUsername}?startgroup=new` }],
-        [{ text: 'Help', callback_data: 'help:main' }],
-      ],
-    };
-
-    assert.equal(keyboard.inline_keyboard.length, 2);
-    assert.equal(keyboard.inline_keyboard[0][0].text, 'Catch me');
-    assert.equal(keyboard.inline_keyboard[1][0].text, 'Help');
-    assert.equal(keyboard.inline_keyboard[1][0].callback_data, 'help:main');
   });
 });

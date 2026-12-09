@@ -7,8 +7,8 @@
 import type { InlineKeyboard } from 'grammy';
 import type { BotContext } from '../types';
 import { PrefixService, isOwner, escapeRegex } from './prefix_service';
-import { stripHtml } from '../html';
-import { HTML_TAGS, hasHtmlTags, type MessageLike } from '../utils/telegram';
+import { stripHtml, unescapeHtml } from '../html';
+import { HTML_TAGS, hasHtmlTags, statusLine, type MessageLike } from '../utils/telegram';
 import { logger } from '../utils';
 
 export { HTML_TAGS, hasHtmlTags };
@@ -130,13 +130,11 @@ export class CommandDispatcher {
         const parseMode = isHtml ? 'HTML' : undefined;
 
         if (isGuest) {
-          const caller = msg?.guest_bot_caller_user || ctx.from;
-          const title = caller?.first_name || 'Delta';
           return await ctx.answerGuestQuery({
             type: 'article',
             id: `guest_cmd_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            title,
-            description: stripHtml(text).substring(0, 100),
+            title: `Delta · ${prefixUsed}${regCmd.primaryName}`,
+            description: isHtml ? unescapeHtml(stripHtml(text)).slice(0, 100) : text.slice(0, 100),
             input_message_content: {
               message_text: text,
               parse_mode: parseMode,
@@ -159,7 +157,7 @@ export class CommandDispatcher {
     });
 
     if (regCmd.options.ownerOnly && !isSenderOwner) {
-      await cmdCtx.respond(`⚠️ <b>Access Denied:</b> Only the bot owner can execute this command.`);
+      await cmdCtx.respond(statusLine('warn', 'Only the bot owner can run this command'));
       return true;
     }
 
@@ -171,7 +169,7 @@ export class CommandDispatcher {
       return true;
     } catch (error) {
       logger.error({ err: error, command: commandName }, 'command execution error');
-      await cmdCtx.respond('⚠️ An error occurred while executing this command.');
+      await cmdCtx.respond(statusLine('fail', 'Could not run this command'));
       return true;
     }
   }

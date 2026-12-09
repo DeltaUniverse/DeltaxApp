@@ -7,8 +7,8 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseModule, type CommandContext, PrefixService } from '../core';
 import type { BotContext, ModuleInfo } from '../types';
-import { escapeHtml } from '../html';
-import { isGuestMode, logger } from '../utils';
+import { escapeHtml, html } from '../html';
+import { isGuestMode, logger, statusLine } from '../utils';
 
 export const HELP_GRID_COLS = 2;
 export const HELP_GRID_ROWS = 3;
@@ -71,13 +71,11 @@ export function buildHelpKeyboard(
   return keyboard;
 }
 
-/**
- * Formats the clean main help menu message and keyboard.
- */
+/** Formats the help menu message and keyboard. */
 export function renderHelpMainMenu(
   modules: ModuleInfo[],
   page = 1,
-  _botUsername = 'deltaxapp',
+  prefix = '/',
   isGuest = false
 ): { text: string; keyboard: InlineKeyboard } {
   const filtered = filterHelpModules(modules);
@@ -85,17 +83,14 @@ export function renderHelpMainMenu(
   const totalPages = Math.max(1, Math.ceil(totalItems / HELP_PAGE_SIZE));
   const currentPage = Math.max(1, Math.min(page, totalPages));
 
-  const pageSuffix = totalPages > 1 ? ` (${currentPage}/${totalPages})` : '';
+  const pageSuffix = totalPages > 1 ? ` <code>${currentPage}/${totalPages}</code>` : '';
+  const helpCommand = escapeHtml(`${prefix}help`);
 
   const text =
-    `<b>Help Menu</b>${pageSuffix}\n\n` +
-    `Select a module to view available commands and features.\n\n` +
-    `<blockquote expandable>` +
-    `<b>Information:</b>\n` +
-    `• Tap a module button to see its command syntax.\n` +
-    `• Direct lookup: <code>/help &lt;module&gt;</code> (e.g. <code>/help ping</code>).\n` +
-    `• Registered Modules: <b>${totalItems}</b>` +
-    `</blockquote>`;
+    `<b>Help</b>${pageSuffix}\n` +
+    `Select a module to see its commands\n\n` +
+    `Modules: <code>${totalItems}</code>\n` +
+    `Open a module directly with <code>${helpCommand} &lt;module&gt;</code>, for example <code>${helpCommand} ping</code>`;
 
   const keyboard = buildHelpKeyboard(filtered, currentPage, isGuest);
   return { text, keyboard };
@@ -110,9 +105,8 @@ export function renderModuleHelp(
   returnPage = 1,
   isGuest = false
 ): { text: string; keyboard: InlineKeyboard } {
-  let text =
-    `<b>${mod.name} Module</b> (<code>v${mod.version || '1.0.0'}</code>)\n` +
-    `<i>${mod.description || 'No description provided'}</i>\n\n`;
+  let text = html`<b>${mod.name}</b> <code>v${mod.version || '1.0.0'}</code>`;
+  text += `\n${escapeHtml(mod.description || 'No description')}\n\n`;
 
   const details =
     mod.commandDetails && mod.commandDetails.length > 0
@@ -131,15 +125,15 @@ export function renderModuleHelp(
       grouped.set(desc, list);
     }
 
-    text += `<b>Commands:</b>\n<blockquote expandable>`;
+    text += `<b>Commands</b>\n<blockquote expandable>`;
     for (const [desc, cmds] of grouped.entries()) {
-      const formattedCmds = cmds.map((c) => `<code>${prefix}${c}</code>`).join(', ');
-      const descPart = desc ? ` — ${desc}` : '';
+      const formattedCmds = cmds.map((c) => html`<code>${prefix}${c}</code>`).join(', ');
+      const descPart = desc ? ` — ${escapeHtml(desc)}` : '';
       text += `• ${formattedCmds}${descPart}\n`;
     }
     text += `</blockquote>`;
   } else {
-    text += `<i>This module does not expose any direct prefix commands.</i>`;
+    text += `No commands in this module`;
   }
 
   const keyboard = new InlineKeyboard().text('‹ Back', `help:page:${returnPage}`);
@@ -157,7 +151,7 @@ export function renderModuleHelp(
 export class HelpModule extends BaseModule {
   readonly id = 'help';
   readonly name = 'Help';
-  readonly description = 'Interactive help menu and module command explorer';
+  readonly description = 'Module and command reference';
   readonly version = '1.0.0';
 
   public setup(): void {
@@ -166,9 +160,7 @@ export class HelpModule extends BaseModule {
       async (ctx: CommandContext) => {
         const isGuest = Boolean(ctx.isGuest || isGuestMode(ctx));
         const arg = ctx.args[0]?.toLowerCase().trim();
-        const rawModules =
-          ctx.modules && ctx.modules.length > 0 ? ctx.modules : this.getFallbackModules();
-        const botUsername = ctx.me?.username || 'deltaxapp';
+        const rawModules = ctx.modules ?? [];
         const prefix = ctx.prefix || '/';
 
         if (arg) {
@@ -185,17 +177,20 @@ export class HelpModule extends BaseModule {
             return;
           }
 
-          const { text, keyboard } = renderHelpMainMenu(rawModules, 1, botUsername, isGuest);
-          const notFoundText = `<i>Module or command "<b>${escapeHtml(arg)}</b>" not found.</i>\n\n${text}`;
+          const { text, keyboard } = renderHelpMainMenu(rawModules, 1, prefix, isGuest);
+          const notFoundText =
+            statusLine('warn', 'No module or command matches') +
+            html` <code>${arg}</code>` +
+            `\n\n${text}`;
           await ctx.respond(notFoundText, { reply_markup: keyboard });
           return;
         }
 
-        const { text, keyboard } = renderHelpMainMenu(rawModules, 1, botUsername, isGuest);
+        const { text, keyboard } = renderHelpMainMenu(rawModules, 1, prefix, isGuest);
         await ctx.respond(text, { reply_markup: keyboard });
       },
       {
-        description: 'Display interactive help menu and commands',
+        description: 'Find commands by module',
         usage: '[module]',
         aliases: ['h'],
       }
@@ -209,7 +204,7 @@ export class HelpModule extends BaseModule {
     // Concurrently answer page indicator toasts via fork
     this.callbackQuery(/^help:noop(?::(\d+):(\d+))?$/).fork(async (ctx: BotContext) => {
       const match = ctx.callbackQuery?.data?.match(/^help:noop(?::(\d+):(\d+))?$/);
-      const text = match?.[1] && match?.[2] ? `Page ${match[1]} of ${match[2]}` : 'Current Page';
+      const text = match?.[1] && match?.[2] ? `Page ${match[1]} of ${match[2]}` : 'Current page';
       await ctx.answerCallbackQuery({ text }).catch(() => {});
     });
 
@@ -222,10 +217,11 @@ export class HelpModule extends BaseModule {
         targetPage = parseInt(pageMatch[1], 10) || 1;
       }
 
-      const modules =
-        ctx.modules && ctx.modules.length > 0 ? ctx.modules : this.getFallbackModules();
-      const botUsername = ctx.me?.username || 'deltaxapp';
-      const { text, keyboard } = renderHelpMainMenu(modules, targetPage, botUsername, isGuest);
+      const modules = ctx.modules ?? [];
+      const prefix = isGuest
+        ? await PrefixService.getGuestPrefix(ctx.env)
+        : await PrefixService.getBotPrefix(ctx.env);
+      const { text, keyboard } = renderHelpMainMenu(modules, targetPage, prefix, isGuest);
 
       await ctx
         .editMessageText(text, {
@@ -245,8 +241,7 @@ export class HelpModule extends BaseModule {
       const modId = match?.[1]?.toLowerCase().trim();
       const returnPage = match?.[2] ? parseInt(match[2], 10) || 1 : 1;
 
-      const modules =
-        ctx.modules && ctx.modules.length > 0 ? ctx.modules : this.getFallbackModules();
+      const modules = ctx.modules ?? [];
       const mod = modules.find((m) => m.id.toLowerCase() === modId);
 
       if (!mod) {
@@ -256,8 +251,10 @@ export class HelpModule extends BaseModule {
         return;
       }
 
-      const activePrefix = await PrefixService.getBotPrefix(ctx.env);
-      const { text, keyboard } = renderModuleHelp(mod, activePrefix, returnPage, isGuest);
+      const prefix = isGuest
+        ? await PrefixService.getGuestPrefix(ctx.env)
+        : await PrefixService.getBotPrefix(ctx.env);
+      const { text, keyboard } = renderModuleHelp(mod, prefix, returnPage, isGuest);
 
       await ctx
         .editMessageText(text, {
@@ -281,24 +278,11 @@ export class HelpModule extends BaseModule {
 
       // Fallback for inline messages (Telegram Bot API does not support deleting inline messages)
       await ctx
-        .editMessageText('<i>Help closed.</i>', {
+        .editMessageText('Help closed', {
           parse_mode: 'HTML',
           reply_markup: undefined,
         })
         .catch(() => {});
     });
-  }
-
-  private getFallbackModules(): ModuleInfo[] {
-    return [
-      {
-        id: 'ping',
-        name: 'Ping',
-        description: 'Latency diagnostics',
-        version: '1.0.0',
-        commands: ['ping', 'p'],
-        commandDetails: [{ command: 'ping', description: 'Measure roundtrip latency' }],
-      },
-    ];
   }
 }

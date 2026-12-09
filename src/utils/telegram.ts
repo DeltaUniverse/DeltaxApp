@@ -100,6 +100,10 @@ export function extractMessageUrls(msg?: MessageLike | null): {
   return { text, entityUrls };
 }
 
+export function statusLine(status: 'ok' | 'warn' | 'fail', message: string): string {
+  return `<code>${status}</code> ${escapeHtml(message)}`;
+}
+
 export const HTML_TAGS = [
   '<blockquote',
   '<b>',

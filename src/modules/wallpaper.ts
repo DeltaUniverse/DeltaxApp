@@ -7,7 +7,7 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseModule, type CommandContext } from '../core';
 import { escapeHtml } from '../html';
-import { getChatId, isGuestMode, logger } from '../utils';
+import { getChatId, isGuestMode, logger, statusLine } from '../utils';
 
 const BING_BASE_URL = 'https://www.bing.com';
 const BING_API_URL = 'https://www.bing.com/HPImageArchive.aspx?format=js';
@@ -118,7 +118,6 @@ interface BingWallpaperOptions {
   index?: number | string;
   mkt?: string;
   resolution?: string;
-  imageFormat?: 'jpg' | 'webp';
 }
 
 interface BingWallpaperResponse {
@@ -183,12 +182,8 @@ async function fetchBingWallpaper(
   }
 
   const base = image.urlbase ? `${BING_BASE_URL}${image.urlbase}` : null;
-  let finalUrl = base ? `${base}_${suffix}` : image.url ? `${BING_BASE_URL}${image.url}` : '';
+  const finalUrl = base ? `${base}_${suffix}` : image.url ? `${BING_BASE_URL}${image.url}` : '';
   const uhdUrl = base ? `${base}_UHD.jpg` : finalUrl;
-
-  if (options.imageFormat === 'webp' && finalUrl.endsWith('.jpg')) {
-    finalUrl = finalUrl.slice(0, -4) + '.webp';
-  }
 
   return {
     start_date: image.startdate || '',
@@ -197,7 +192,7 @@ async function fetchBingWallpaper(
     uhd_url: uhdUrl,
     copyright: image.copyright || '',
     copyright_link: image.copyrightlink || 'https://www.bing.com',
-    title: image.title || 'Bing Daily Wallpaper',
+    title: image.title || 'Bing daily wallpaper',
     market,
     index: targetIndex,
   };
@@ -269,7 +264,7 @@ function parseWallpaperArgs(args: string[]): {
 export class WallpaperModule extends BaseModule {
   readonly id = 'wallpaper';
   readonly name = 'Wallpaper';
-  readonly description = 'Fetches daily Bing wallpapers with high-resolution 4K/UHD support';
+  readonly description = 'Daily Bing wallpapers up to 4K';
   readonly version = '1.0.0';
 
   public setup(): void {
@@ -295,26 +290,30 @@ export class WallpaperModule extends BaseModule {
           });
         } catch (err) {
           logger.error({ err }, 'failed to fetch bing wallpaper');
-          await ctx.respond('❌ <b>Failed to fetch Bing wallpaper.</b>\n\nPlease try again later.');
+          await ctx.respond(
+            `${statusLine('fail', 'Could not load the Bing wallpaper')}\n\nTry again later`
+          );
           return;
         }
 
         const formattedDate = data.start_date
           ? `${data.start_date.slice(0, 4)}-${data.start_date.slice(4, 6)}-${data.start_date.slice(6, 8)}`
-          : 'Today';
+          : '';
 
         const caption =
-          `🖼️ <b>${escapeHtml(data.title)}</b>\n\n` +
+          `<b>${escapeHtml(data.title)}</b>\n\n` +
           `<blockquote expandable>` +
-          `<b>Description:</b> ${escapeHtml(data.copyright)}\n` +
-          `<b>Date:</b> <code>${escapeHtml(formattedDate)}</code>\n` +
-          `<b>Region:</b> <code>${escapeHtml(data.market)}</code>` +
+          (data.copyright ? `Credit: ${escapeHtml(data.copyright)}\n` : '') +
+          (formattedDate ? `Date: <code>${escapeHtml(formattedDate)}</code>\n` : '') +
+          `Region: <code>${escapeHtml(data.market)}</code>` +
           `</blockquote>`;
 
+        const downloadUrl = data.uhd_url || data.url;
+        const downloadLabel = 'Download wallpaper';
         const keyboard = new InlineKeyboard()
-          .url('4K UHD Wallpaper', data.uhd_url || data.url)
+          .url(downloadLabel, downloadUrl)
           .row()
-          .url('Bing Story', data.copyright_link);
+          .url('Bing story', data.copyright_link);
 
         if (guestMode) {
           await ctx
@@ -332,7 +331,7 @@ export class WallpaperModule extends BaseModule {
               const richHtml =
                 `<figure><img src="${escapeHtml(data.url)}" /></figure>\n\n` +
                 caption +
-                `\n\n<tg-button-row align="center">\n  <tg-button type="url" style="primary" url="${escapeHtml(data.uhd_url || data.url)}">4K UHD Wallpaper</tg-button>\n</tg-button-row>`;
+                `\n\n<tg-button-row align="center">\n  <tg-button type="url" style="primary" url="${escapeHtml(downloadUrl)}">${downloadLabel}</tg-button>\n</tg-button-row>`;
 
               await ctx
                 .answerGuestQuery({
@@ -363,20 +362,16 @@ export class WallpaperModule extends BaseModule {
         } catch (sendErr) {
           logger.warn({ err: sendErr }, 'failed to send photo directly, falling back to text');
           const fallbackText =
-            `🖼️ <b>${escapeHtml(data.title)}</b>\n\n` +
-            `<blockquote expandable>` +
-            `<b>Description:</b> ${escapeHtml(data.copyright)}\n` +
-            `<b>Date:</b> <code>${escapeHtml(formattedDate)}</code>\n` +
-            `<b>Region:</b> <code>${escapeHtml(data.market)}</code>\n\n` +
-            `• <a href="${escapeHtml(data.uhd_url || data.url)}">Direct 4K UHD Wallpaper</a>\n` +
-            `• <a href="${escapeHtml(data.copyright_link)}">Bing Story Search</a>` +
-            `</blockquote>`;
+            `${statusLine('warn', 'Could not send the wallpaper as a photo')}\n\n` +
+            `${caption}\n\n` +
+            `<a href="${escapeHtml(downloadUrl)}">${downloadLabel}</a>\n` +
+            `<a href="${escapeHtml(data.copyright_link)}">Bing story</a>`;
 
           await ctx.respond(fallbackText, { reply_markup: keyboard });
         }
       },
       {
-        description: 'Fetch and send daily Bing wallpaper (UHD/4K)',
+        description: 'Fetch the daily Bing wallpaper',
         usage: '[random|0-7] [us|jp|cn|uk|de|fr...] [4k|uhd|1080]',
       }
     );

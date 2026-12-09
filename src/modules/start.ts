@@ -1,43 +1,42 @@
 import { InlineKeyboard } from 'grammy';
-import { BaseModule, type CommandContext } from '../core';
+import { BaseModule, PrefixService, type CommandContext } from '../core';
+import { escapeHtml } from '../html';
 import type { BotContext } from '../types';
-import { getUserMention, getCallerUser } from '../utils';
 
-/**
- * StartModule provides the /start greeting and status for Delta,
- * supporting regular chat messages.
- */
+const DESCRIPTION = 'Download media, take screenshots and inspect Android updates in Telegram';
+
+/** Provides the Delta overview in direct chats and guest replies. */
 export class StartModule extends BaseModule {
   readonly id = 'start';
   readonly name = 'Start';
-  readonly description = 'Provides Delta welcome greeting and execution status';
+  readonly description = 'Overview of Delta and its commands';
   readonly version = '1.0.0';
 
   public setup(): void {
     this.command(
       ['start'],
       async (ctx: CommandContext) => {
-        const mention = getUserMention(ctx.from);
         const botUsername = ctx.me?.username || 'deltaxapp';
 
         const message =
-          `<b>Hey ${mention}!</b>\n\n` +
-          `Welcome to <b>Delta</b> — modular serverless Telegram bot powered by Cloudflare Workers.\n\n` +
+          `<b>Delta</b>\n` +
+          `${DESCRIPTION}\n\n` +
           `<blockquote expandable>` +
-          `<b>Core Capabilities:</b>\n` +
-          `• <b>AI:</b> Conversational assistance and queries\n` +
-          `• <b>Downloader:</b> Instagram, TikTok, Threads, and X\n` +
-          `• <b>Web:</b> High-resolution page screenshots\n` +
-          `• <b>Wallpaper:</b> Ultra HD Bing photography\n` +
-          `• <b>Diagnostics:</b> Latency telemetry and health checks\n\n` +
-          `<b>Usage:</b>\n` +
-          `• Direct Chat: Send a media link or command directly.\n` +
-          `• Group Chat: Mention <code>@${botUsername} &lt;command/link&gt;</code>.\n` +
-          `• Tap <b>Help</b> below to inspect module commands.` +
+          `<b>Modules</b>\n` +
+          `• AI — ask Workers AI a question\n` +
+          `• Downloader — media from Instagram, TikTok and X\n` +
+          `• Web — screenshots of public web pages\n` +
+          `• Wallpaper — daily Bing wallpaper, up to 4K\n` +
+          `• Ping — Telegram API latency\n` +
+          `• OTA Dump — partition images from Android updates\n\n` +
+          `<b>Usage</b>\n` +
+          `• Direct chat — send a media link or a command\n` +
+          `• Group chat — mention <code>@${escapeHtml(botUsername)}</code> before a command or link\n` +
+          `• <code>${escapeHtml(ctx.prefix)}help</code> — find commands by module` +
           `</blockquote>`;
 
         const keyboard = new InlineKeyboard()
-          .url('Catch me', `https://t.me/${botUsername}?startgroup=new`)
+          .url('Add to group', `https://t.me/${botUsername}?startgroup=new`)
           .row()
           .text('Help', 'help:main');
 
@@ -45,7 +44,7 @@ export class StartModule extends BaseModule {
           reply_markup: keyboard,
         });
       },
-      'Start Delta and display greeting'
+      'Show Delta’s modules and how to use them'
     );
 
     this.on('guest_message:text', async (ctx: BotContext) => {
@@ -59,29 +58,28 @@ export class StartModule extends BaseModule {
       }
 
       const botUsername = ctx.me?.username || 'deltaxapp';
-      const caller = getCallerUser(ctx);
-      const callerMention = getUserMention(caller);
-      const rawTitleName =
-        caller?.first_name || (caller?.username ? `@${caller.username}` : 'there');
+      const prefix = await PrefixService.getGuestPrefix(ctx.env);
 
       const keyboard = new InlineKeyboard()
-        .url('Catch me', `https://t.me/${botUsername}`)
+        .url('Open Delta', `https://t.me/${botUsername}`)
         .row()
         .text('Help', 'help:main');
 
       await ctx.answerGuestQuery({
         type: 'article',
         id: `guest_start_${Date.now()}`,
-        title: `Hey ${rawTitleName}!`,
-        description: `Delta — Serverless Telegram Bot`,
+        title: 'Delta',
+        description: DESCRIPTION,
         input_message_content: {
           message_text:
-            `<b>Hey ${callerMention}!</b>\n\n` +
-            `Welcome to <b>Delta</b> — modular serverless assistant.\n\n` +
+            `<b>Delta</b>\n` +
+            `${DESCRIPTION}\n\n` +
             `<blockquote expandable>` +
-            `<b>Capabilities:</b> AI, Media Downloader, Web Screenshots, Wallpapers, and Diagnostics.\n\n` +
-            `<b>Usage:</b>\n` +
-            `Mention <code>@${botUsername} &lt;command/link&gt;</code> in any chat or explore commands with <code>@${botUsername} /help</code>.` +
+            `<b>Modules</b>\n` +
+            `AI chat, media downloads, screenshots, Bing wallpapers, latency checks and OTA extraction\n\n` +
+            `<b>Usage</b>\n` +
+            `• Mention <code>@${escapeHtml(botUsername)}</code> before a command or link\n` +
+            `• <code>@${escapeHtml(botUsername)} ${escapeHtml(prefix)}help</code> — find commands by module` +
             `</blockquote>`,
           parse_mode: 'HTML',
         },

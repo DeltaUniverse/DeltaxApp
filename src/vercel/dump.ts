@@ -4,6 +4,7 @@
  * See LICENSE in the project root for license information.
  */
 
+import { renderDumpCaption } from '../utils/dump_caption';
 import {
   extractPartitionBytes,
   MAX_PARTITION_RAW_BYTES,
@@ -63,7 +64,7 @@ export async function POST(request: Request): Promise<Response> {
   if (partition.size > MAX_PARTITION_RAW_BYTES) {
     return jsonResponse(413, {
       ok: false,
-      error: `Partition "${partition.name}" exceeds 128 MB limit`,
+      error: `Partition "${partition.name}" exceeds the 128 MiB extraction limit`,
     });
   }
 
@@ -80,17 +81,13 @@ export async function POST(request: Request): Promise<Response> {
     const useGzip = partition.size > TELEGRAM_RAW_LIMIT_BYTES;
     const fileName = useGzip ? `${partition.name}.img.gz` : `${partition.name}.img`;
     const bytes = await extractPartitionBytes(manifest, partition, useGzip);
-    const romName = url.split('/').pop()?.split('?')[0] || 'ota.zip';
-
-    const sizeLine = useGzip
-      ? `<code>${(partition.size / (1024 * 1024)).toFixed(2)} MB</code> → <code>${(bytes.length / (1024 * 1024)).toFixed(2)} MB</code> (gzip)`
-      : `<code>${(partition.size / (1024 * 1024)).toFixed(2)} MB</code>`;
-
-    const caption =
-      `<b>${fileName}</b>\n\n` +
-      `• <b>Partition:</b> <code>${partition.name}</code>\n` +
-      `• <b>Size:</b> ${sizeLine}\n` +
-      `• <b>ROM:</b> <code>${romName}</code>`;
+    const archiveName = url.split('/').pop()?.split('?')[0] || 'ota.zip';
+    const caption = renderDumpCaption(
+      fileName,
+      archiveName,
+      partition,
+      useGzip ? bytes.length : undefined
+    );
 
     const form = new FormData();
     form.append('chat_id', String(chatId));

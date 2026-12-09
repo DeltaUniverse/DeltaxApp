@@ -7,7 +7,7 @@
 import { BaseModule, type CommandContext } from '../core';
 import { escapeHtml, stripHtml, unescapeHtml } from '../html';
 import type { Env } from '../types';
-import { logger } from '../utils';
+import { logger, statusLine } from '../utils';
 
 export const MODEL_PRIMARY = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 export const MODEL_FALLBACK = '@cf/meta/llama-3.1-8b-instruct-fp8';
@@ -550,7 +550,7 @@ export async function requestAiCompletion(
 export class AiModule extends BaseModule {
   readonly id = 'ai';
   readonly name = 'AI';
-  readonly description = 'Conversational intelligence powered by Cloudflare Workers AI';
+  readonly description = 'Chat and questions with Cloudflare Workers AI';
   readonly version = '1.1.0';
 
   private readonly _userCooldowns = new Map<number, number>();
@@ -568,16 +568,15 @@ export class AiModule extends BaseModule {
         }
 
         if (!rawQuery && !replyText) {
+          const prefix = escapeHtml(ctx.prefix);
           const usageMsg =
-            `<b>Workers AI Assistant</b>\n\n` +
+            `<b>Workers AI</b>\n` +
+            `<code>${prefix}ai &lt;question&gt;</code>\n\n` +
             `<blockquote expandable>` +
-            `<b>Usage:</b>\n` +
-            `• <code>${escapeHtml(ctx.prefix)}ai &lt;question&gt;</code>\n` +
-            `• <code>${escapeHtml(ctx.prefix)}ask &lt;question&gt;</code>\n` +
-            `• <code>${escapeHtml(ctx.prefix)}ai --fresh &lt;question&gt;</code> (bypass cache)\n` +
-            `• Reply to any message with <code>${escapeHtml(ctx.prefix)}ai</code>\n\n` +
-            `<b>Example:</b>\n` +
-            `<code>${escapeHtml(ctx.prefix)}ai Write a haiku about Cloudflare Workers</code>` +
+            `• <code>${prefix}ask &lt;question&gt;</code> does the same thing\n` +
+            `• <code>${prefix}ai --fresh &lt;question&gt;</code> skips the cache\n` +
+            `• Reply to a message with <code>${prefix}ai</code> to use it as context\n\n` +
+            `Example: <code>${prefix}ai What is a Cloudflare Worker?</code>` +
             `</blockquote>`;
           await ctx.respond(usageMsg);
           return;
@@ -585,19 +584,15 @@ export class AiModule extends BaseModule {
 
         if (!ctx.env.AI) {
           logger.error('AI binding is not configured in environment');
+          const unavailable = statusLine('fail', 'Workers AI is unavailable');
           if (ctx.isOwner) {
-            const errorMsg =
-              `⚠️ <b>Workers AI Unavailable:</b>\n\n` +
-              `<blockquote expandable>` +
-              `The <code>AI</code> binding is not configured in this environment.\n` +
-              `Ensure <code>wrangler.jsonc</code> contains:\n` +
-              `<code>"ai": { "binding": "AI" }</code>` +
-              `</blockquote>`;
-            await ctx.respond(errorMsg);
-          } else {
             await ctx.respond(
-              '⚠️ <b>AI Unavailable:</b> AI assistant is currently not configured. Please try again later.'
+              `${unavailable}\n\n` +
+                `Add the <code>AI</code> binding to <code>wrangler.jsonc</code>:\n` +
+                `<code>"ai": { "binding": "AI" }</code>`
             );
+          } else {
+            await ctx.respond(`${unavailable}\n\nTry again later`);
           }
           return;
         }
@@ -606,7 +601,7 @@ export class AiModule extends BaseModule {
         if (!ctx.isOwner && callerId) {
           const lastUsed = this._userCooldowns.get(callerId) || 0;
           if (Date.now() - lastUsed < USER_COOLDOWN_MS) {
-            await ctx.respond('⚠️ Please wait a few seconds before asking another question.');
+            await ctx.respond(statusLine('warn', 'Wait a few seconds before asking again'));
             return;
           }
         }
@@ -691,9 +686,7 @@ export class AiModule extends BaseModule {
               isFallbackModel = completion.isFallback;
             } catch (execErr) {
               logger.error({ err: execErr }, 'workers ai execution failed');
-              await ctx.respond(
-                '⚠️ An error occurred while generating a response from Workers AI.'
-              );
+              await ctx.respond(statusLine('fail', 'Workers AI could not answer'));
               return;
             }
           }
@@ -724,7 +717,7 @@ export class AiModule extends BaseModule {
         }
 
         if (!rawMarkdown) {
-          await ctx.respond('⚠️ No response received from Workers AI.');
+          await ctx.respond(statusLine('fail', 'Workers AI returned no answer'));
           return;
         }
 
@@ -749,7 +742,7 @@ export class AiModule extends BaseModule {
         }
       },
       {
-        description: 'Ask Workers AI (Llama 3.3 / 3.1)',
+        description: 'Ask Workers AI a question',
         usage: '<prompt>',
       }
     );

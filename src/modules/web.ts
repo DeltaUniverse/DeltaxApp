@@ -1,7 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseModule, PrefixService, type CommandContext } from '../core';
 import { escapeHtml } from '../html';
-import { extractTargetUrl, logger } from '../utils';
+import { extractTargetUrl, logger, statusLine } from '../utils';
 
 interface MicrolinkResponse {
   status?: string;
@@ -45,7 +45,7 @@ async function resolveScreenshotUrl(targetUrl: string): Promise<string> {
 export class WebModule extends BaseModule {
   readonly id = 'web';
   readonly name = 'Web';
-  readonly description = 'Captures and sends website screenshots';
+  readonly description = 'Screenshots of public web pages';
   readonly version = '1.0.0';
 
   public setup(): void {
@@ -54,15 +54,15 @@ export class WebModule extends BaseModule {
       async (ctx: CommandContext) => {
         const parsed = extractTargetUrl(ctx.input, ctx.replyMsg, ctx.prefix, ctx.msg?.entities);
         if (!parsed) {
+          const command = escapeHtml(`${ctx.prefix}ss`);
+          const username = escapeHtml(ctx.me?.username || 'deltaxapp');
           const usageMsg =
-            `<b>Web Screenshot</b>\n\n` +
+            `<b>Web screenshot</b>\n` +
+            `<code>${command} &lt;url&gt;</code>\n\n` +
             `<blockquote expandable>` +
-            `<b>Usage:</b>\n` +
-            `• <code>${ctx.prefix}ss &lt;url&gt;</code>\n` +
-            `• <code>@${ctx.me?.username || 'deltaxapp'} ${ctx.prefix}ss &lt;url&gt;</code>\n` +
-            `• Or reply to any message containing a link with <code>${ctx.prefix}ss</code>\n\n` +
-            `<b>Example:</b>\n` +
-            `<code>${ctx.prefix}ss google.com</code>` +
+            `• To mention the bot: <code>@${username} ${command} &lt;url&gt;</code>\n` +
+            `• To use a link from another message: reply with <code>${command}</code>\n\n` +
+            `Example: <code>${command} example.com</code>` +
             `</blockquote>`;
 
           await ctx.respond(usageMsg);
@@ -73,13 +73,13 @@ export class WebModule extends BaseModule {
         const screenshotUrl = await resolveScreenshotUrl(targetUrl);
 
         const caption =
-          `<b>Web Screenshot</b>\n\n` +
+          `<b>Web screenshot</b>\n\n` +
           `<blockquote expandable>` +
-          `<b>Domain:</b> <code>${escapeHtml(domain)}</code>\n` +
-          `<b>URL:</b> <a href="${escapeHtml(targetUrl)}">${escapeHtml(targetUrl)}</a>` +
+          `Domain: <code>${escapeHtml(domain)}</code>\n` +
+          `URL: <a href="${escapeHtml(targetUrl)}">${escapeHtml(targetUrl)}</a>` +
           `</blockquote>`;
 
-        const keyboard = new InlineKeyboard().url('Open Link', targetUrl);
+        const keyboard = new InlineKeyboard().url('Open page', targetUrl);
 
         if (ctx.guest || ctx.isGuest) {
           await ctx
@@ -141,18 +141,16 @@ export class WebModule extends BaseModule {
               'all screenshot delivery attempts failed'
             );
             const errorMsg =
-              `❌ <b>Screenshot Failed</b>\n\n` +
-              `<blockquote expandable>` +
-              `Could not capture screenshot for <code>${escapeHtml(targetUrl)}</code>.\n` +
-              `Please ensure the website is online and accessible.` +
-              `</blockquote>`;
+              statusLine('fail', 'Could not deliver a screenshot for') +
+              ` <code>${escapeHtml(targetUrl)}</code>\n\n` +
+              `Check that the page is public and try again`;
 
             await ctx.respond(errorMsg);
           }
         }
       },
       {
-        description: 'Capture and send a screenshot of a website',
+        description: 'Take a screenshot of a web page',
         usage: '<url>',
       }
     );
@@ -163,29 +161,32 @@ export class WebModule extends BaseModule {
         const newPrefix = ctx.args[0];
         if (!newPrefix) {
           await ctx.respond(
-            `<b>Command Prefix</b>\n\n` +
+            `<b>Command prefix</b>\n` +
               `Current prefix: <code>${escapeHtml(ctx.prefix)}</code>\n\n` +
-              `To change: <code>${escapeHtml(ctx.prefix)}setprefix !</code>`
+              `To change it: <code>${escapeHtml(ctx.prefix)}setprefix !</code>`
           );
           return;
         }
 
         if (newPrefix.length > 5) {
-          await ctx.respond(`⚠️ Prefix must be between 1 and 5 characters.`);
+          await ctx.respond(statusLine('warn', 'The prefix must be 1 to 5 characters'));
           return;
         }
 
         await PrefixService.setBotPrefix(ctx.env, newPrefix);
         await PrefixService.setGuestPrefix(ctx.env, newPrefix);
 
+        const prefix = escapeHtml(newPrefix);
+        const username = escapeHtml(ctx.me?.username || 'deltaxapp');
         await ctx.respond(
-          `✅ <b>Prefix updated to <code>${escapeHtml(newPrefix)}</code>!</b>\n\n` +
-            `• <b>Direct/Group:</b> <code>${escapeHtml(newPrefix)}ss &lt;link&gt;</code>\n` +
-            `• <b>Group Mention:</b> <code>@${ctx.me?.username || 'deltaxapp'} ${escapeHtml(newPrefix)}ss &lt;link&gt;</code>`
+          statusLine('ok', 'Prefix updated to') +
+            ` <code>${prefix}</code>\n\n` +
+            `• Direct and group chats: <code>${prefix}ss &lt;url&gt;</code>\n` +
+            `• With a mention: <code>@${username} ${prefix}ss &lt;url&gt;</code>`
         );
       },
       {
-        description: 'Set dynamic command prefix in D1 (Owner Only)',
+        description: 'Set the command prefix (bot owner only)',
         usage: '<prefix>',
         ownerOnly: true,
       }

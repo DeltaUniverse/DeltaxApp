@@ -1,6 +1,6 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseModule, type CommandContext } from '../core';
-import { html, rawHtml, escapeHtml, stripHtml, unescapeHtml } from '../html';
+import { escapeHtml, stripHtml, unescapeHtml } from '../html';
 import type { BotContext } from '../types';
 import {
   formatCount,
@@ -12,6 +12,8 @@ import {
   findSupportedUrl,
   extractMedia,
   extractDownloadTarget,
+  isGuestMode,
+  statusLine,
   type ExtractedResult,
   logger,
 } from '../utils';
@@ -23,7 +25,7 @@ import {
 export class DownloaderModule extends BaseModule {
   readonly id = 'downloader';
   readonly name = 'Downloader';
-  readonly description = 'High-speed guest downloader for Instagram, TikTok, and X (Twitter)';
+  readonly description = 'Downloads media from Instagram, TikTok and X';
   readonly version = '1.0.0';
 
   public setup(): void {
@@ -37,10 +39,16 @@ export class DownloaderModule extends BaseModule {
           ctx.msg?.entities
         );
         if (!target) {
-          const usageMsg = html`<b>Usage:</b> <code>${escapeHtml(ctx.prefix)}dl &lt;url&gt;</code>
-
-            Send or reply to a link from: • <b>Instagram:</b> Reels, Posts, Carousels •
-            <b>TikTok:</b> Videos, Photo slides • <b>X (Twitter):</b> Videos, GIFs, Photos`;
+          const usageMsg =
+            `<b>Download media</b>\n` +
+            `<code>${escapeHtml(ctx.prefix)}dl &lt;url&gt;</code>\n\n` +
+            `<blockquote expandable>` +
+            `<b>Platforms</b>\n` +
+            `• Instagram — reels, posts, carousels\n` +
+            `• TikTok — videos, photo slides\n` +
+            `• X — videos, GIFs, photos\n\n` +
+            `Send the link on its own, or reply to a message that contains it` +
+            `</blockquote>`;
           await ctx.respond(usageMsg);
           return;
         }
@@ -48,7 +56,7 @@ export class DownloaderModule extends BaseModule {
         await this.handleDownload(ctx, target.url, target.platform);
       },
       {
-        description: 'Download media from Instagram, TikTok, or X (Twitter)',
+        description: 'Download media from Instagram, TikTok or X',
         usage: '<url>',
       }
     );
@@ -89,7 +97,7 @@ export class DownloaderModule extends BaseModule {
 
     const replyMessageId = ctx.msg?.message_id;
     const isGuestQuery = Boolean(
-      (ctx.msg as { guest_query_id?: string } | undefined)?.guest_query_id
+      (ctx as unknown as { isGuest?: boolean }).isGuest || ctx.guest || isGuestMode(ctx)
     );
 
     if (chatId) {
@@ -104,19 +112,19 @@ export class DownloaderModule extends BaseModule {
     }
 
     if (!result || result.items.length === 0) {
-      const errorMsg = html`❌ <b>Unable to extract media from ${platformLabel}.</b>
-
-        The post may be private, deleted, or restricted by the platform.`;
+      const reason = 'The post may be private, deleted or restricted by the platform';
+      const errorMsg =
+        statusLine('fail', `Could not download media from ${platformLabel}`) + `\n\n${reason}`;
 
       if (isGuestQuery) {
         await ctx
           .answerGuestQuery({
             type: 'article',
             id: `guest_err_${Date.now()}`,
-            title: `Unable to extract ${platformLabel}`,
-            description: 'Post may be private, restricted, or deleted.',
+            title: `No ${platformLabel} media`,
+            description: reason,
             input_message_content: {
-              message_text: `❌ <b>Unable to extract media from ${platformLabel}.</b>\n\nThe post may be private, deleted, or restricted.`,
+              message_text: errorMsg,
               parse_mode: 'HTML',
             },
           })
@@ -124,6 +132,7 @@ export class DownloaderModule extends BaseModule {
       } else if (chatId) {
         await ctx.api
           .sendMessage(chatId, errorMsg, {
+            parse_mode: 'HTML',
             reply_parameters: replyMessageId ? { message_id: replyMessageId } : undefined,
           })
           .catch(() => {});
@@ -134,18 +143,18 @@ export class DownloaderModule extends BaseModule {
     const metrics: string[] = [];
     const stats = result.stats || {};
     if (stats.views !== undefined && stats.views !== null && stats.views !== 0) {
-      metrics.push(`👁️ ${formatCount(stats.views)}`);
+      metrics.push(`views ${formatCount(stats.views)}`);
     }
     if (stats.likes !== undefined && stats.likes !== null && stats.likes !== 0) {
-      metrics.push(`❤️ ${formatCount(stats.likes)}`);
+      metrics.push(`likes ${formatCount(stats.likes)}`);
     }
     if (stats.comments !== undefined && stats.comments !== null && stats.comments !== 0) {
-      metrics.push(`💬 ${formatCount(stats.comments)}`);
+      metrics.push(`comments ${formatCount(stats.comments)}`);
     }
     if (stats.shares !== undefined && stats.shares !== null && stats.shares !== 0) {
-      metrics.push(`🔁 ${formatCount(stats.shares)}`);
+      metrics.push(`shares ${formatCount(stats.shares)}`);
     }
-    const metricsLine = metrics.length > 0 ? metrics.join('  ') : '';
+    const metricsLine = metrics.length ? `<code>${escapeHtml(metrics.join(' · '))}</code>` : '';
 
     const cleanCaption = result.caption ? unescapeHtml(stripHtml(result.caption)).trim() : '';
 
@@ -154,7 +163,7 @@ export class DownloaderModule extends BaseModule {
         ? result.author.username
         : `@${result.author.username}`
       : result.author?.name;
-    const authorLine = authorName ? `— ${escapeHtml(authorName)}` : '';
+    const authorLine = authorName ? `By ${escapeHtml(authorName)}` : '';
     const brandLine = '<a href="https://t.me/deltadiscuss">© DeltaxApps</a>';
 
     const buildStandardCaption = (bodyText: string) => {
@@ -169,17 +178,13 @@ export class DownloaderModule extends BaseModule {
       return parts.join('\n\n');
     };
 
-    const isLive = Boolean(
-      result.caption &&
-      (result.caption.includes('LIVE') || result.caption.includes('Siaran') || result.id === 'live')
-    );
-    const buttonText = isLive ? 'Watch LIVE on TikTok' : 'Original Post';
+    const buttonText = result.isLiveStream ? 'Open TikTok live page' : 'Open original post';
 
     if (isGuestQuery) {
       const blocks: string[] = [];
 
-      if (metrics.length > 0) {
-        blocks.push(`<p><b>${metrics.join('&nbsp;&nbsp;')}</b></p>`);
+      if (metricsLine) {
+        blocks.push(`<p>${metricsLine}</p>`);
       }
 
       if (cleanCaption) {
@@ -200,9 +205,9 @@ export class DownloaderModule extends BaseModule {
       await ctx.answerGuestQuery({
         type: 'article',
         id: `guest_${Date.now()}`,
-        title: isLive
-          ? `🔴 TikTok LIVE: ${result.author?.name || 'Live'}`
-          : `${platformLabel} ${result.items.length > 1 ? `Slideshow (${result.items.length} items)` : 'Media'}`,
+        title: result.isLiveStream
+          ? `TikTok live stream${result.author?.name ? `: ${result.author.name}` : ''}`
+          : `${platformLabel} ${result.items.length > 1 ? `slideshow (${result.items.length} items)` : 'media'}`,
         thumbnail_url: result.items[0].thumbnailUrl || result.items[0].url,
         input_message_content: {
           rich_message: {
@@ -282,14 +287,10 @@ export class DownloaderModule extends BaseModule {
           )
           .join('\n');
 
-        const fallbackMsg = html`<b>${platformLabel} Media Extracted</b>
-
-          ${metricsLine ? rawHtml(metricsLine + '\n\n') : ''}${standardBody ? rawHtml(`<blockquote expandable>${escapeHtml(standardBody)}</blockquote>\n\n`) : ''}${authorLine ? rawHtml(authorLine + '\n\n') : ''}${rawHtml(`<blockquote>${brandLine}</blockquote>\n\n`)}<b
-            >Direct Download Links:</b
-          >
-          ${rawHtml(downloadLinksHtml)}
-
-          <i>Note: Direct Telegram delivery exceeded size/CDN limit.</i>`;
+        const fallbackMsg =
+          statusLine('warn', `Could not send ${platformLabel} media as an attachment`) +
+          `\n\n${buildStandardCaption(standardBody)}\n\n` +
+          `<b>Download links</b>\n${downloadLinksHtml}`;
 
         await ctx.api
           .sendMessage(chatId, fallbackMsg, {

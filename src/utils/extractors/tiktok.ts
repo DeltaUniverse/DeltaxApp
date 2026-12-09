@@ -361,17 +361,18 @@ async function extractTikTokLive(url: string): Promise<ExtractedResult | null> {
     },
   ];
 
-  const statusBadge = isLiveActive ? '🔴 LIVE' : '⚪ Siaran Berakhir';
+  const status = isLiveActive ? 'Live' : 'Siaran berakhir';
   const notice = isLiveActive
-    ? 'ℹ️ Tautan ini adalah siaran langsung TikTok (LIVE), bukan video rekaman. Siaran langsung tidak dapat diunduh sebagai file MP4.'
-    : 'ℹ️ Siaran langsung ini telah berakhir.';
+    ? 'Siaran langsung TikTok tidak bisa diunduh sebagai MP4'
+    : 'Siaran langsung ini sudah berakhir';
 
   const displayAuthor = username ? (username.startsWith('@') ? username : `@${username}`) : '';
 
   return {
     platform: 'tiktok',
     id: username || 'live',
-    caption: `[${statusBadge}] ${title}\n\n${notice}`,
+    isLiveStream: true,
+    caption: `[${status}] ${title}\n\n${notice}`,
     author: {
       name: nickname || displayAuthor || 'TikTok Creator',
       username: displayAuthor || undefined,

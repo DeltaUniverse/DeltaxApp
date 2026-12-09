@@ -18,6 +18,7 @@ export interface ExtractedStats {
 export interface ExtractedResult {
   platform: 'instagram' | 'tiktok' | 'twitter';
   id: string;
+  isLiveStream?: boolean;
   caption?: string;
   author?: {
     name?: string;

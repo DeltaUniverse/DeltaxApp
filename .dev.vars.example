@@ -7,5 +7,23 @@ WEBHOOK_SECRET=my-custom-super-secret-token-12345
 # Optional: Custom Webhook URL
 # WEBHOOK_URL=https://your-worker.your-subdomain.workers.dev/webhook
 
+# Optional: Telegram user ID allowed to run owner-only commands (e.g. /setprefix).
+# Falls back to a hardcoded default when unset.
+# OWNER_ID=123456789
+
+# Optional: Minimum log severity (debug, info, warn, error). Read from process.env.
+# LOG_LEVEL=info
+
+# Optional: Workers AI gateway ID (defaults to "default")
+# AI_GATEWAY_ID=default
+
+# Optional: Vercel dump extractor endpoint (wrangler.jsonc sets this by default).
+# DUMP_API_URL=https://deltax-dump.vercel.app/api/dump
+
+# Secret shared with the Vercel dump function (x-dump-secret header).
+# Must match DUMP_API_SECRET on Vercel, or every /dump request fails with 401.
+# Set on the Worker with: wrangler secret put DUMP_API_SECRET
+# DUMP_API_SECRET=
+
 # Environment
 ENVIRONMENT=development
